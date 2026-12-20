@@ -3,8 +3,7 @@ const Monitorable = require('./monitorable')
 const Component = require('./component')
 const axon = require('@dashersw/axon')
 
-// eslint-disable-next-line
-const colors = require('colors')
+require('colors')
 
 module.exports = class Subscriber extends Monitorable(Configurable(Component)) {
   constructor(advertisement, discoveryOptions) {

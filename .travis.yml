@@ -3,9 +3,9 @@ env:
   - NODE_OPTIONS=--max_old_space_size=4096
 matrix:
   include:
-  - node_js: '10'
-  - node_js: '12'
-  - node_js: '14'
+  - node_js: '22'
+  - node_js: '24'
+  - node_js: '26'
     after_success:
     - ./node_modules/.bin/nyc report --reporter=text-lcov | ./node_modules/.bin/coveralls
 notifications:

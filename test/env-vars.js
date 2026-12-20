@@ -1,4 +1,4 @@
-const test = require('ava')
+const test = require('./helpers/test')
 const LogSuppress = require('../lib/log-suppress')
 const r = require('randomstring')
 const process = require('process')

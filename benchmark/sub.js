@@ -1,10 +1,10 @@
 var cote = require('..'),
-  program = require('commander'),
+  program = require('commander').program,
   humanize = require('humanize-number')
 
 program
-  .option('-s, --size <n>', 'message size in bytes [1024]', parseInt)
-  .option('-d, --duration <n>', 'duration of test [5000]', parseInt)
+  .option('-s, --size <n>', 'message size in bytes [1024]', Number)
+  .option('-d, --duration <n>', 'duration of test [5000]', Number)
   .parse(process.argv)
 
 var subscriber = new cote.Subscriber({
@@ -14,7 +14,7 @@ var subscriber = new cote.Subscriber({
 
 var n = 0
 var ops = 5000
-var bytes = program.size || 1024
+var bytes = program.opts().size || 1024
 var results = []
 
 function sum(arr) {
@@ -62,5 +62,5 @@ subscriber.on('added', function () {
       prev = Date.now()
     }
   })
-  setTimeout(done, program.duration || 5000)
+  setTimeout(done, program.opts().duration || 5000)
 })

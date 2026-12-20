@@ -1,4 +1,4 @@
-const test = require('ava')
+const test = require('./helpers/test')
 const r = require('randomstring')
 const async = require('async')
 const environment = r.generate()
@@ -24,7 +24,11 @@ test.cb('Print to screen', t => {
   monitor.on('status', s => console.log(s))
   async.each(
     [monitor, monitor2],
-    (m, done) => m.once('status', () => done()),
+    (m, done) =>
+      m.once('status', status => {
+        t.truthy(status.id)
+        done()
+      }),
     () => t.end()
   )
 })

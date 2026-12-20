@@ -1,4 +1,4 @@
-const test = require('ava')
+const test = require('./helpers/test')
 const r = require('randomstring')
 const LogSuppress = require('../lib/log-suppress')
 
@@ -119,7 +119,7 @@ test('Supports directed requests targeted at multiple targeted requesters using 
   const totalRecieved = responders.reduce((accumulator, responder) => {
     // Both should have at least gotten one request
     t.true(responder.count > 0)
-    return (accumulator += responder.count)
+    return accumulator + responder.count
   }, 0)
 
   t.is(totalRecieved, times)

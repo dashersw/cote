@@ -1,40 +1,24 @@
-const test = require('ava')
-const LogSuppress = require('../lib/log-suppress')
-const r = require('randomstring')
+const test = require('ava').default
+const { execFile } = require('node:child_process')
+const { promisify } = require('node:util')
 
-process.env.COTE_DISCOVERY_REDIS_HOST = 'localhost'
-
-const { Requester, Responder } = require('../')()
-
-LogSuppress.init(console)
-
-test.cb(`Crash trying to use redis`, t => {
-  t.plan(1)
-
-  const key = r.generate()
-
-  new Requester({ name: `${t.title}: ignore requester`, key })
-  new Responder({ name: `${t.title}: ignore responder`, key })
-
-  const originalListeners = process.listeners('uncaughtException')
-
-  process.removeAllListeners('uncaughtException')
-
-  const emptyListener = () => {}
-
-  const listener = function (err) {
-    if (err.message != 'connect ECONNREFUSED 127.0.0.1:6379') {
-      originalListeners.forEach(l => l(err))
-
-      throw err
-    }
-
-    t.pass()
-    t.end()
-
-    process.removeListener('uncaughtException', listener)
-    process.on('uncaughtException', emptyListener)
-  }
-
-  process.on('uncaughtException', listener)
+// Test the actual process failure without replacing AVA's exception handlers.
+test('Redis discovery surfaces a refused connection', async t => {
+  const script = `
+    const { Requester, Responder } = require('./')({ log: false })
+    new Requester({ name: 'redis requester' })
+    new Responder({ name: 'redis responder' })
+  `
+  const error = await t.throwsAsync(
+    promisify(execFile)(process.execPath, ['-e', script], {
+      env: {
+        ...process.env,
+        COTE_DISCOVERY_REDIS_HOST: '127.0.0.1',
+        COTE_DISCOVERY_REDIS_PORT: '1',
+      },
+      timeout: 10000,
+    })
+  )
+  t.is(error.code, 1)
+  t.regex(error.stderr, /connect ECONNREFUSED 127\.0\.0\.1:1\b/)
 })

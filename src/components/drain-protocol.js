@@ -1,12 +1,12 @@
 const axon = require('@dashersw/axon')
-const uuid = require('uuid')
+const uuid = require('../id')
 
 // Axon uses the last frame as the correlation id. This id cannot collide
 // with normal identity:sequence ids. Older requesters ignore unknown ids.
 const DRAIN = 'cote:drain:v1'
 
 function notify(responder, peer) {
-  const token = uuid.v4()
+  const token = uuid()
   responder.pending++
   const acknowledge = () => {
     if (!responder.acks.delete(token)) return

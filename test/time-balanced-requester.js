@@ -1,4 +1,4 @@
-const test = require('ava')
+const test = require('./helpers/test')
 const LogSuppress = require('../lib/log-suppress')
 const r = require('randomstring')
 
@@ -20,7 +20,7 @@ test.cb('Supports simple req&res', t => {
   })
   const responder = new Responder({ name: `${t.title}: simple responder` })
 
-  requester.send({ type: 'test', args: [1, 2, 3] })
+  requester.send({ type: 'test', args: [1, 2, 3] }, () => {})
 
   responder.on('test', req => {
     t.deepEqual(req.args, [1, 2, 3])
@@ -43,7 +43,7 @@ test.cb('Supports keys & namespaces', t => {
     namespace,
   })
 
-  requester.send({ type: 'test', args: [1, 2, 6] })
+  requester.send({ type: 'test', args: [1, 2, 6] }, () => {})
 
   responder.on('test', req => {
     responder.close()

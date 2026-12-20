@@ -71,7 +71,7 @@ module.exports = class Sockend extends Configurable(Component) {
       if (namespace) server = io.of('/' + namespace)
       server.on('connection', obj.requesterSocketHandler)
 
-      for (const [sId, socket] of server.sockets) {
+      for (const socket of server.sockets.values()) {
         obj.requesterSocketHandler(socket)
       }
     })
@@ -106,7 +106,6 @@ module.exports = class Sockend extends Configurable(Component) {
       obj.subscriber = subscriber
 
       subscriber.on('**', function (data) {
-        /* eslint-disable no-invalid-this */
         if (this.event == 'cote:added' || this.event == 'cote:removed') return
 
         let topic = this.event.split('::')

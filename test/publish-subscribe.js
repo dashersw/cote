@@ -1,12 +1,11 @@
-const test = require('ava')
+const test = require('./helpers/test')
 const LogSuppress = require('../lib/log-suppress')
 const async = require('async')
 const r = require('randomstring')
 const sinon = require('sinon')
 const portfinder = require('portfinder')
 
-// eslint-disable-next-line
-const colors = require('colors')
+require('colors')
 
 const { Publisher, Subscriber } = require('../')()
 
@@ -238,7 +237,7 @@ test.cb('Publisher reruns portfinder on EADDRINUSE error', t => {
 
   const listener = function () {
     publisher.sock.sock.removeListener('bind', listener)
-    sinon.spy(portfinder, 'getPort')
+    sinon.stub(portfinder, 'getPort')
 
     t.false(portfinder.getPort.calledOnce)
     publisher.sock.sock.server.emit('error', { code: 'EADDRINUSE' })

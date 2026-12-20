@@ -1,9 +1,19 @@
-const test = require('ava')
+const test = require('./helpers/test')
 const LogSuppress = require('../lib/log-suppress')
 const r = require('randomstring')
 const io = require('socket.io')
 const http = require('http')
-const ioClient = require('socket.io-client')
+const clients = []
+const servers = []
+const ioClient = url => {
+  const client = require('socket.io-client')(url)
+  clients.push(client)
+  return client
+}
+test.after.always(async () => {
+  for (const client of clients) client.close()
+  await Promise.all(servers.map(server => server.close()))
+})
 
 const environment = r.generate()
 const { Responder, Sockend, Publisher } = require('../')({ environment })
@@ -13,6 +23,7 @@ LogSuppress.init(console)
 function withServer(ready) {
   const listener = http.createServer()
   const server = io(listener)
+  servers.push(server)
   listener.listen(0, '127.0.0.1', () => ready(server, listener.address().port))
 }
 
@@ -40,7 +51,7 @@ test.cb('Sockend simple req&res', t => {
   withServer((server, port) => {
     new Sockend(server, { name: 'simple sockend' })
 
-    const client = ioClient.connect(`http://127.0.0.1:${port}`)
+    const client = ioClient(`http://127.0.0.1:${port}`)
 
     server.on('connection', sock => {
       whenConnected(responder.sock, () => {
@@ -114,7 +125,7 @@ test.cb('Sockend simple pub&sub', t => {
   withServer((server, port) => {
     new Sockend(server, { name: 'pub&sub sockend', key })
 
-    const client = ioClient.connect(`http://127.0.0.1:${port}`)
+    const client = ioClient(`http://127.0.0.1:${port}`)
 
     client.on('published message', msg => {
       t.deepEqual(msg, { content: 'simple content' })
@@ -142,7 +153,7 @@ test.cb('Sockend pub&sub with __rooms', t => {
   withServer((server, port) => {
     new Sockend(server, { name: 'pub&sub sockend', key })
 
-    const client = ioClient.connect(`http://127.0.0.1:${port}`)
+    const client = ioClient(`http://127.0.0.1:${port}`)
 
     client.on('published message', msg => {
       t.deepEqual(msg, { content: 'simple content' })
@@ -174,7 +185,7 @@ test.cb('Sockend pub&sub with __room', t => {
   withServer((server, port) => {
     new Sockend(server, { name: 'pub&sub sockend', key })
 
-    const client = ioClient.connect(`http://127.0.0.1:${port}`)
+    const client = ioClient(`http://127.0.0.1:${port}`)
 
     client.on('published message', msg => {
       t.deepEqual(msg, { content: 'simple content' })
@@ -233,7 +244,7 @@ test.cb(`Sockend ns req&res / pub&sub`, t => {
     responder2.on('ns test', (req, cb) => cb(req.args))
 
     whenConnected(responder.sock, () => {
-      const client = ioClient.connect(`http://127.0.0.1:${port}/${namespace}`)
+      const client = ioClient(`http://127.0.0.1:${port}/${namespace}`)
       client.on('published message', msg => {
         t.deepEqual(msg, { content: 'ns content' })
 
@@ -302,7 +313,7 @@ test.cb('Sockend applies requesterTransformators', t => {
       data.transformed = `Transformed: ${data.original}`
     })
 
-    const client = ioClient.connect(`http://127.0.0.1:${port}`)
+    const client = ioClient(`http://127.0.0.1:${port}`)
 
     server.on('connection', () => {
       whenConnected(responder.sock, () => {

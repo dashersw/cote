@@ -1,4 +1,4 @@
-const test = require('ava')
+const test = require('ava').default
 const sinon = require('sinon')
 const portfinder = require('portfinder')
 const { EventEmitter } = require('events')

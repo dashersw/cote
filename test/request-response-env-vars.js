@@ -1,4 +1,4 @@
-const test = require('ava')
+const test = require('./helpers/test')
 const LogSuppress = require('../lib/log-suppress')
 const r = require('randomstring')
 
@@ -26,7 +26,7 @@ test.cb('Supports simple req&res', t => {
   const requester = new Requester({ name: `${t.title}: simple requester` })
   const responder = new Responder({ name: `${t.title}: simple responder` })
 
-  requester.send({ type: 'test', args: [1, 2, 3] })
+  requester.send({ type: 'test', args: [1, 2, 3] }, () => {})
 
   responder.on('test', req => {
     t.deepEqual(req.args, [1, 2, 3])
@@ -40,7 +40,7 @@ test.cb('Supports keys', t => {
   const requester = new Requester({ name: `${t.title}: keyed requester`, key })
   const responder = new Responder({ name: `${t.title}: keyed responder`, key })
 
-  requester.send({ type: 'test', args: [1, 2, 4] })
+  requester.send({ type: 'test', args: [1, 2, 4] }, () => {})
 
   responder.on('test', req => {
     t.deepEqual(req.args, [1, 2, 4])
@@ -60,7 +60,7 @@ test.cb('Supports namespaces', t => {
     namespace,
   })
 
-  requester.send({ type: 'test', args: [1, 2, 5] })
+  requester.send({ type: 'test', args: [1, 2, 5] }, () => {})
 
   responder.on('test', req => {
     t.deepEqual(req.args, [1, 2, 5])
@@ -83,7 +83,7 @@ test.cb('Supports keys & namespaces', t => {
     namespace,
   })
 
-  requester.send({ type: 'test', args: [1, 2, 6] })
+  requester.send({ type: 'test', args: [1, 2, 6] }, () => {})
 
   responder.on('test', req => {
     t.deepEqual(req.args, [1, 2, 6])
@@ -127,6 +127,6 @@ test.cb(
       }
     }
 
-    requester.send({ type: 'missing', message: 'This should be ignored' })
+    requester.send({ type: 'missing', message: 'This should be ignored' }, () => {})
   }
 )

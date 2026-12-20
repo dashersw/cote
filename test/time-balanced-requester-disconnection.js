@@ -1,4 +1,4 @@
-const test = require('ava')
+const test = require('./helpers/test')
 const LogSuppress = require('../lib/log-suppress')
 const r = require('randomstring')
 const async = require('async')
@@ -50,7 +50,10 @@ test.cb('Supports disconnection', t => {
     10,
     2,
     (time, done) => {
-      if (time == 9) t.end()
+      if (time == 9) {
+        t.true(responder.closed && responder2.closed)
+        t.end()
+      }
       requester.send({ type: 'test', args: [5, 2, time] }).catch(() => {})
       setTimeout(() => done(), 500)
     },

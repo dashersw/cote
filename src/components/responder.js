@@ -1,11 +1,10 @@
 const protocol = require('./drain-protocol')
-const uuid = require('uuid')
+const uuid = require('../id')
 const axon = require('@dashersw/axon')
 const Configurable = require('./configurable')
 const Component = require('./component')
 
-// eslint-disable-next-line
-const colors = require('colors')
+require('colors')
 
 module.exports = class Responder extends Configurable(Component) {
   constructor(advertisement, discoveryOptions) {
@@ -60,7 +59,7 @@ module.exports = class Responder extends Configurable(Component) {
   beginDrain() {
     if (this.draining) return
     super.beginDrain()
-    this.drainId = uuid.v4()
+    this.drainId = uuid()
     if (this.sock.server) this.sock.server.close()
     for (const peer of this.sock.socks) protocol.notify(this, peer)
   }

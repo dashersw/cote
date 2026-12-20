@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.2.1](https://github.com/dashersw/cote/tree/v1.2.1) (2026-12-20)
+
+[Full Changelog](https://github.com/dashersw/cote/compare/v1.2.0...v1.2.1)
+
+- Add `cote.drain()` for coordinated shutdown with a shared deadline. Upgrade requesters first so they can reroute requests rejected by draining responders.
+- Keep subset routing intact when a replacement reuses a port and advance port selection after bind collisions.
+- Update runtime dependencies, migrate the test and lint tooling, and improve network test cleanup.
+
 ## [v1.2.0](https://github.com/dashersw/cote/tree/v1.2.0) (2024-11-16)
 
 [Full Changelog](https://github.com/dashersw/cote/compare/v1.1.0...v1.2.0)

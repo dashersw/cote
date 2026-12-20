@@ -1,6 +1,6 @@
 {
   "name": "cote",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "keywords": [
     "microservices",
     "zero-configuration",
@@ -13,7 +13,11 @@
   ],
   "description": "A Node.js library for building zero-configuration microservices.",
   "ava": {
-    "concurrency": 4
+    "concurrency": 4,
+    "workerThreads": false,
+    "files": [
+      "test/*.js"
+    ]
   },
   "scripts": {
     "coverage": "nyc -x=\"**/examples/*\" -x=\"**/*balanced*.js\" -x=\"**/test/*.js\" -x=\"**/lib/*.js\" report",
@@ -36,54 +40,23 @@
     "@dashersw/node-discover": "^1.0.6",
     "charm": "1.0.2",
     "colors": "1.4.0",
-    "eventemitter2": "6.0.0",
+    "eventemitter2": "6.4.9",
     "lodash": "^4.18.1",
-    "portfinder": "1.0.25",
-    "socket.io": "^4.8.1",
-    "uuid": "^3.3.3"
+    "portfinder": "1.0.38",
+    "socket.io": "^4.8.4"
   },
   "devDependencies": {
-    "async": "^3.1.0",
-    "ava": "^3.13.0",
-    "commander": "4.0.1",
-    "coveralls": "^3.0.9",
-    "eslint": "^6.8.0",
-    "eslint-config-google": "^0.14.0",
-    "humanize-number": "0.0.2",
-    "nyc": "^15.0.0",
-    "randomstring": "^1.1.5",
-    "request": "^2.88.0",
-    "sinon": "^8.0.1",
-    "socket.io-client": "^4.8.1"
-  },
-  "eslintConfig": {
-    "env": {
-      "node": true
-    },
-    "parserOptions": {
-      "ecmaVersion": 2018
-    },
-    "extends": [
-      "google"
-    ],
-    "rules": {
-      "require-jsdoc": "off",
-      "new-cap": "off",
-      "guard-for-in": "off",
-      "indent": [
-        "error",
-        4
-      ],
-      "object-curly-spacing": [
-        "error",
-        "always"
-      ],
-      "max-len": [
-        "error",
-        {
-          "code": 120
-        }
-      ]
-    }
+    "async": "^3.2.6",
+    "ava": "^8.6.0",
+    "commander": "^15.1.0",
+    "coveralls": "^3.1.1",
+    "eslint": "^10.17.0",
+    "humanize-number": "^0.0.2",
+    "nyc": "^18.0.0",
+    "randomstring": "^1.3.4",
+    "sinon": "^22.1.0",
+    "socket.io-client": "^4.8.4",
+    "@eslint/js": "^10.0.1",
+    "globals": "^17.15.0"
   }
 }

@@ -1,7 +1,6 @@
 const Discover = require('@dashersw/node-discover')
 
-// eslint-disable-next-line
-const colors = require('colors')
+require('colors')
 
 const defaultOptions = {
   helloInterval: 2000,

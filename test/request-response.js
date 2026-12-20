@@ -1,11 +1,10 @@
-const test = require('ava')
+const test = require('./helpers/test')
 const LogSuppress = require('../lib/log-suppress')
 const r = require('randomstring')
 const sinon = require('sinon')
 const portfinder = require('portfinder')
 
-// eslint-disable-next-line
-const colors = require('colors')
+require('colors')
 
 const { Requester, Responder } = require('../')()
 
@@ -24,7 +23,7 @@ test.cb(`Ignore messages that don't include type`, t => {
   const requester = new Requester({ name: `${t.title}: ignore requester`, key })
   const responder = new Responder({ name: `${t.title}: ignore responder`, key })
 
-  requester.send('This should be ignored')
+  requester.send('This should be ignored', () => {})
 
   responder.sock.on('message', req => {
     t.falsy(req.type)
@@ -38,7 +37,7 @@ test.cb('Supports simple req&res', t => {
   const requester = new Requester({ name: `${t.title}: simple requester` })
   const responder = new Responder({ name: `${t.title}: simple responder` })
 
-  requester.send({ type: 'test', args: [1, 2, 3] })
+  requester.send({ type: 'test', args: [1, 2, 3] }, () => {})
 
   responder.on('test', req => {
     t.deepEqual(req.args, [1, 2, 3])
@@ -52,7 +51,7 @@ test.cb('Supports keys', t => {
   const requester = new Requester({ name: `${t.title}: keyed requester`, key })
   const responder = new Responder({ name: `${t.title}: keyed responder`, key })
 
-  requester.send({ type: 'test', args: [1, 2, 4] })
+  requester.send({ type: 'test', args: [1, 2, 4] }, () => {})
 
   responder.on('test', req => {
     t.deepEqual(req.args, [1, 2, 4])
@@ -72,7 +71,7 @@ test.cb('Supports namespaces', t => {
     namespace,
   })
 
-  requester.send({ type: 'test', args: [1, 2, 5] })
+  requester.send({ type: 'test', args: [1, 2, 5] }, () => {})
 
   responder.on('test', req => {
     t.deepEqual(req.args, [1, 2, 5])
@@ -95,7 +94,7 @@ test.cb('Supports keys & namespaces', t => {
     namespace,
   })
 
-  requester.send({ type: 'test', args: [1, 2, 6] })
+  requester.send({ type: 'test', args: [1, 2, 6] }, () => {})
 
   responder.on('test', req => {
     t.deepEqual(req.args, [1, 2, 6])
@@ -170,7 +169,7 @@ test.cb('Responder reruns portfinder on EADDRINUSE error', t => {
 
   const listener = function () {
     responder.sock.removeListener('bind', listener)
-    sinon.spy(portfinder, 'getPort')
+    sinon.stub(portfinder, 'getPort')
 
     t.false(portfinder.getPort.calledOnce)
     responder.sock.server.emit('error', { code: 'EADDRINUSE' })
@@ -217,7 +216,7 @@ test.cb('Responder should log missing event listener', t => {
     }
   }
 
-  requester.send({ type: 'missing', message: 'This should be ignored' })
+  requester.send({ type: 'missing', message: 'This should be ignored' }, () => {})
 })
 
 test.cb('Responder supports listening for wildcard events', t => {

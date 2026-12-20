@@ -1,7 +1,7 @@
-const test = require('ava')
+const test = require('./helpers/test')
 const LogSuppress = require('../lib/log-suppress')
 const r = require('randomstring')
-const request = require('request')
+const { once } = require('node:events')
 const fs = require('fs')
 const sinon = require('sinon')
 const childProcess = require('child_process')
@@ -59,45 +59,41 @@ function serverUrl(server) {
   return `http://${host}:${port}`
 }
 
-test.serial.cb('Render index.html', t => {
-  const monitoringTool = new MonitoringTool()
-
-  monitoringTool.server.once('listening', () => {
-    setTimeout(() => {
-      request.get(serverUrl(monitoringTool.server), (err, response, body) => {
-        if (err) return t.end(err)
-        t.is(
-          body,
-          fs.readFileSync('./src/monitoring-tool/frontend/index.html', 'utf8')
-        )
-        t.end()
-      })
-    }, 1000)
-  })
+test.serial('Render index.html', async t => {
+  const { server } = new MonitoringTool()
+  await once(server, 'listening')
+  const response = await fetch(serverUrl(server))
+  t.is(response.status, 200)
+  t.is(
+    await response.text(),
+    fs.readFileSync('./src/monitoring-tool/frontend/index.html', 'utf8')
+  )
 })
 
-test.serial.cb('Cannot render index.html', t => {
-  const monitoringTool = new MonitoringTool()
-
-  monitoringTool.server.once('listening', () => {
-    const stub = sinon
-      .stub(fs, 'readFile')
-      .callsFake((filename, cb) => cb('error!'))
-
-    request.get(serverUrl(monitoringTool.server), (err, response, body) => {
-      stub.restore()
-      if (err) return t.end(err)
-      t.is(response.statusCode, 500)
-      t.is(body, 'Error loading index.html')
-      t.end()
-    })
-  })
+test.serial('Cannot render index.html', async t => {
+  const { server } = new MonitoringTool()
+  await once(server, 'listening')
+  const stub = sinon
+    .stub(fs, 'readFile')
+    .callsFake((filename, cb) => cb('error!'))
+  try {
+    const response = await fetch(serverUrl(server))
+    t.is(response.status, 500)
+    t.is(await response.text(), 'Error loading index.html')
+  } finally {
+    stub.restore()
+  }
 })
 
 test.serial.cb('Receive status from another process', t => {
   const monitoringTool = new MonitoringTool()
 
-  monitoringTool.monitor.on('status', () => p1.kill() && p2.kill() && t.end())
+  monitoringTool.monitor.once('status', status => {
+    p1.kill()
+    p2.kill()
+    t.truthy(status.id)
+    t.end()
+  })
 
   const p1 = childProcess.fork('./examples/requester.js', {
     env: { COTE_ENV: environment },

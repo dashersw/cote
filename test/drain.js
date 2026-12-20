@@ -1,4 +1,4 @@
-const test = require('ava')
+const test = require('ava').default
 const { fork } = require('child_process')
 const path = require('path')
 const r = require('randomstring')

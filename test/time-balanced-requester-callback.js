@@ -1,4 +1,4 @@
-const test = require('ava')
+const test = require('./helpers/test')
 const LogSuppress = require('../lib/log-suppress')
 const r = require('randomstring')
 const async = require('async')
@@ -77,6 +77,7 @@ test.cb('Supports multiple responders with callback and disconnection', t => {
     (time, done) => {
       if (time == 7) responder2.close()
       if (time == 29) {
+        t.true(responder2.closed)
         return t.end()
       }
       requester.send({ type: 'test', args: [1, 2, time] }, res => done())
