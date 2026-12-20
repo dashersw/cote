@@ -21,6 +21,9 @@ const defaultOptions = {
   log: false,
 }
 
+export type MonitorAdvertisement = Omit<Advertisement, 'port'> & {
+  port?: number | string
+}
 interface Monitor {
   on(
     event: 'status',
@@ -38,7 +41,7 @@ class Monitor extends Component {
   declare sock: SubSocket
   declare stream?: NodeJS.WritableStream
   constructor(
-    advertisement: Advertisement,
+    advertisement: MonitorAdvertisement,
     discoveryOptions: DiscoveryOptions = {},
     stream?: NodeJS.WritableStream
   ) {
@@ -46,7 +49,9 @@ class Monitor extends Component {
 
     discoveryOptions = { ...defaultOptions, ...discoveryOptions }
 
-    super(advertisement, discoveryOptions)
+    if (typeof advertisement.port === 'string')
+      advertisement.port = Number(advertisement.port)
+    super(advertisement as Advertisement, discoveryOptions)
 
     this.stream = stream
 

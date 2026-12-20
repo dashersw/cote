@@ -9,7 +9,11 @@ import type {
 import Requester from './requester'
 import Responder from './responder'
 
-// Both components mutate their advertisements. Never share an advertisement
+import Publisher from './publisher'
+import Subscriber from './subscriber'
+import Sockend, { type AnyServer } from './sockend'
+
+// Components mutate their advertisements. Never share an advertisement
 // between them, even when they use the same key and namespace.
 class Actor {
   declare options: Advertisement
@@ -17,6 +21,10 @@ class Actor {
   declare disposed?: boolean
   declare requester?: Requester
   declare responder?: Responder
+  private output?: Publisher
+  declare subscriber?: Subscriber
+  private bridge?: Sockend<any>
+  private server?: AnyServer
   constructor(
     advertisement: ActorOptions = {},
     discoveryOptions: DiscoveryOptions = {}
@@ -28,6 +36,9 @@ class Actor {
   get closed() {
     return Boolean(
       this.disposed ||
+      this.output?.closed ||
+      this.subscriber?.closed ||
+      this.bridge?.closed ||
       (this.requester && this.requester.closed) ||
       (this.responder && this.responder.closed)
     )
@@ -71,7 +82,46 @@ class Actor {
       : this.requester.send(request)
   }
 
+  get publisher() {
+    if (this.closed) throw new Error('Instance is closed.')
+    return (this.output ??= new Publisher(
+      { broadcasts: [], ...this.options },
+      this.discoveryOptions
+    ))
+  }
+
+  publish(topic: string, data?: unknown) {
+    this.publisher.publish(topic, data)
+  }
+
+  subscribe(topic: string, handler: Callback) {
+    if (this.closed) throw new Error('Instance is closed.')
+    this.subscriber ??= new Subscriber(
+      { ...this.options },
+      this.discoveryOptions
+    )
+    this.subscriber.on(topic, handler)
+    return this
+  }
+
+  unsubscribe(topic: string, handler: Callback) {
+    this.subscriber?.off(topic, handler)
+    return this
+  }
+
+  sockend<S extends AnyServer>(io: S): Sockend<S> {
+    if (this.closed) throw new Error('Instance is closed.')
+    if (this.server && this.server !== io)
+      throw new Error('Instance already has a Socket.IO server.')
+    this.bridge ??= new Sockend(io, { ...this.options }, this.discoveryOptions)
+    this.server = io
+    return this.bridge
+  }
+
   close() {
+    this.bridge?.close()
+    this.output?.close()
+    this.subscriber?.close()
     this.disposed = true
     if (this.responder) this.responder.close()
     if (this.requester) this.requester.close()

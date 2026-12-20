@@ -41,9 +41,13 @@ try {
     './' + archive
   )
 
-  const files = ['common.cjs', 'module.mjs', 'service.cts', 'typed.mts'].map(
-    f => join(cwd, f)
-  )
+  const files = [
+    'legacy.cts',
+    'common.cjs',
+    'module.mjs',
+    'service.cts',
+    'typed.mts',
+  ].map(f => join(cwd, f))
   const options: ts.CompilerOptions = {
     module: ts.ModuleKind.NodeNext,
     target: ts.ScriptTarget.ES2022,
@@ -110,6 +114,10 @@ try {
       'Requester',
       'Responder',
       'Sockend',
+      'sockend',
+      'publish',
+      'subscribe',
+      'unsubscribe',
       'create',
       'drain',
       'send',
@@ -117,6 +125,7 @@ try {
       'on'
     )
   }
+  expectSuggestions('service.cts', "actor.publish('", 'paid')
   expectSuggestions('service.cts', 'client.', 'send', 'on', 'off', 'close')
   expectSuggestions('service.cts', "client.send('", 'sum', 'ping')
   expectSuggestions('service.cts', "worker.send('sum', {", 'a', 'b')
@@ -129,7 +138,9 @@ try {
   // Check the declarations that downstream libraries expose to their users.
   checkDiagnostics(
     ts.createProgram(
-      ['service.d.cts', 'typed.d.mts'].map(file => join(cwd, 'out', file)),
+      ['service.d.cts', 'typed.d.mts', 'legacy.d.cts'].map(file =>
+        join(cwd, 'out', file)
+      ),
       { ...options, noEmit: true }
     )
   )
@@ -137,6 +148,7 @@ try {
     'common.cjs',
     'module.mjs',
     'out/service.cjs',
+    'out/legacy.cjs',
     'out/typed.mjs',
   ])
     run(file)

@@ -28,6 +28,7 @@ class Requester extends Component {
 
   declare discovery: Discovery
   declare timeout?: number | string
+  declare accepts?: (peer: Peer, type: string) => boolean
   declare routeByType: boolean
   declare lazy?: boolean
   declare queued: Map<Completion, Frames>
@@ -95,6 +96,7 @@ class Requester extends Component {
         (!subset || peer.subset == subset)
     )
     if (this.routeByType && type) {
+      if (this.accepts) peers = peers.filter(peer => this.accepts!(peer, type))
       const known = peers.filter(peer => peer.matches && peer.matches(type))
       peers = known.length ? known : peers.filter(peer => !peer.matches)
     }
@@ -210,8 +212,10 @@ class Requester extends Component {
     }
   }
 
+  // Older @types/cote callers explicitly parameterized the input event.
+  send<E extends Message>(request: E): Promise<any>
   send<Result = any>(request: Message): Promise<Result>
-  send(request: Message, callback: Callback): string | undefined
+  send<E extends Message>(request: E, callback: Callback): string | undefined
   send(...args: Frames) {
     if (typeof args[args.length - 1] === 'function') {
       const callback = args.pop() as Callback

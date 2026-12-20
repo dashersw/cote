@@ -9,7 +9,16 @@ import { axon } from '../transport'
 
 import colors from 'colors'
 
-interface Subscriber extends Monitoring {}
+interface Subscriber extends Monitoring {
+  on(
+    type: 'cote:added' | 'cote:removed',
+    listener: (node: PeerNode) => void
+  ): this
+  on<T = any>(
+    type: string | string[],
+    listener: (event: T, ...args: any[]) => void
+  ): this
+}
 
 @Monitorable
 @Configurable
@@ -99,6 +108,17 @@ class Subscriber extends Component {
   }
 
   off(type: string, listener: Callback) {
+    // EventEmitter2's objectified handles pass the already qualified
+    // event back to off(). A user topic can also start with the namespace.
+    const namespace = this.advertisement.namespace
+    if (
+      namespace &&
+      typeof type === 'string' &&
+      type.startsWith(namespace + '::') &&
+      this.listeners(type).includes(listener)
+    ) {
+      return super.off(type, listener)
+    }
     return super.off(this.formatTypeWithNamespace(type), listener)
   }
 
@@ -112,13 +132,10 @@ class Subscriber extends Component {
     )
   }
 
-  formatTypeWithNamespace(type: string) {
+  formatTypeWithNamespace(type: string | string[]) {
+    if (Array.isArray(type)) type = type.join('::')
     const { namespace } = this.advertisement
-    if (
-      !namespace ||
-      type.startsWith('cote:') ||
-      type.startsWith(namespace + '::')
-    )
+    if (!namespace || type === 'cote:added' || type === 'cote:removed')
       return type
     return namespace + '::' + type
   }

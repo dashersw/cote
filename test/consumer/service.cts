@@ -156,6 +156,24 @@ export function check() {
   type In = { ping: (id: number) => void }
   type Out = { pong: (id: number) => void }
   const io = new Server<In, Out, {}, { userId: string }>()
+  type Events = { paid: (data: { id: number }) => void }
+  const actor: cote.Actor<Calculator, Events> = cote.create<
+    Calculator,
+    Events
+  >()
+  actor
+    .subscribe('paid', data => data.id.toFixed())
+    .on('ping', async () => 'pong')
+  actor.publish('paid', { id: 1 })
+  // @ts-expect-error Wrong event payload
+  actor.publish('paid', { id: '1' })
+  // @ts-expect-error RPC and event names are separate
+  actor.subscribe('ping', () => {})
+  actor.sockend(io).requesterTransformators.push((data, socket) => {
+    data.id = socket.data.userId.toLowerCase()
+    // @ts-expect-error Invalid outgoing event
+    socket.emit('ping', 1)
+  })
   const bridge = new cote.Sockend(io, { name: 'bridge' })
   bridge.requesterTransformators.push((data, socket) => {
     data.user = socket.data.userId.toLowerCase()

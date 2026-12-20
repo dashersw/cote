@@ -171,50 +171,52 @@ test.serial(
   }
 )
 
-test.serial(
-  'Sockend refuses late socket calls and discovery updates',
-  async t => {
-    const socket = new EventEmitter()
-    const namespace = Object.assign(new EventEmitter(), {
-      sockets: new Map([['client', socket]]),
-    })
-    const io = { of: sinon.stub().returns(namespace) }
-    const bridge = new cote.Sockend(
-      io as unknown as import('socket.io').Server,
-      { name: 'bridge' }
-    )
-    const advertise = (axon_type: string, namespace: string) => {
-      const advertisement = {
-        axon_type,
-        namespace,
-        key: bridge.advertisement.key,
-        respondsTo: ['ping'],
-      }
-      const node = { advertisement } as PeerNode
-      bridge.discovery.emit(
-        'added',
-        node,
-        { event: 'hello', pid: 'p', iid: 'i', hostName: 'localhost' },
-        { address: '127.0.0.1', port: 12345 }
+for (const version of [2, 4]) {
+  test.serial(
+    `Sockend refuses late socket calls and discovery updates on Socket.IO ${version}`,
+    async t => {
+      const socket = new EventEmitter()
+      const namespace = Object.assign(new EventEmitter(), {
+        sockets:
+          version === 2 ? { client: socket } : new Map([['client', socket]]),
+      })
+      const io = { of: sinon.stub().returns(namespace) }
+      const bridge = new cote.Sockend(
+        io as unknown as import('socket.io').Server,
+        { name: 'bridge' }
       )
-      return node
+      const advertise = (axon_type: string, namespace: string) => {
+        const advertisement = {
+          axon_type,
+          namespace,
+          key: bridge.advertisement.key,
+          respondsTo: ['ping'],
+        }
+        const node = { advertisement } as PeerNode
+        bridge.discovery.emit(
+          'added',
+          node,
+          { event: 'hello', pid: 'p', iid: 'i', hostName: 'localhost' },
+          { address: '127.0.0.1', port: 12345 }
+        )
+        return node
+      }
+      const node = advertise('rep', '')
+      const send = sinon.stub(node.requester!, 'send')
+      const ack = sinon.spy()
+      const drain = cote.drain()
+      socket.emit('ping', ack)
+      socket.emit('ping', { id: 2 })
+      t.true(ack.calledOnceWithExactly({ code: 'COTE_DRAINING' }))
+      t.true(send.notCalled)
+      t.falsy(advertise('rep', 'late').requester)
+      t.falsy(advertise('pub-emitter', 'late').subscriber)
+      t.true(io.of.calledOnce)
+      await drain
+      t.true(node.requester!.closed)
     }
-    const node = advertise('rep', '')
-    const send = sinon.stub(node.requester!, 'send')
-    const ack = sinon.spy()
-    const drain = cote.drain()
-    socket.emit('ping', ack)
-    socket.emit('ping', { id: 2 })
-    t.true(ack.calledOnceWithExactly({ code: 'COTE_DRAINING' }))
-    t.true(send.notCalled)
-    t.falsy(advertise('rep', 'late').requester)
-    t.falsy(advertise('pub-emitter', 'late').subscriber)
-    t.true(io.of.calledOnce)
-    await drain
-    t.true(node.requester!.closed)
-  }
-)
-
+  )
+}
 test.serial('monitor status matches host names when addresses differ', t => {
   cote.Subscriber.setUseHostNames(true)
   const subscriber = new cote.Subscriber({ name: 'events' })

@@ -27,6 +27,7 @@
     "coverage": "nyc report",
     "lint": "eslint src test lib scripts && tsc --noEmit --ignoreConfig --strict --module nodenext --types node scripts/*.mts",
     "lint-fix": "eslint --fix src test lib",
+    "test:stress": "npm run build && node scripts/stress.mts",
     "test:package": "npm run build && node scripts/check-package.mts"
   },
   "author": {

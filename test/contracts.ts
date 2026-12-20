@@ -249,3 +249,62 @@ test.serial(
     })
   }
 )
+
+test.serial(
+  'legacy array event names and string monitor ports remain usable',
+  async t => {
+    const monitor = new cote.Monitor(
+      { name: 'monitor', port: '0' },
+      { disableScreen: true }
+    )
+    t.is(monitor.advertisement.port, 0)
+    const sub = new cote.Subscriber({ name: 'subscriber', namespace: 'ns' })
+    let seen = 0
+    sub.on<number>(['order', 'created'], value => {
+      seen = value
+    })
+    sub.emit('ns::order::created', 42)
+    t.is(seen, 42)
+    const worker = new cote.Responder({ name: 'worker', key: t.title })
+    worker.on<{ type: string; id: number }>(
+      ['order', 'created'],
+      async ({ id }) => id
+    )
+    const caller = new cote.Requester({
+      name: 'client',
+      key: t.title,
+      timeout: 3000,
+    })
+    t.is(await caller.send({ type: 'order::created', id: 42 }), 42)
+  }
+)
+
+test.serial(
+  'legacy topic prefixes stay distinct from subscriber namespaces',
+  t => {
+    const topics = ['orders::created', 'cote:custom', 'created']
+    const sub = new cote.Subscriber(
+      { name: 'events', namespace: 'orders', subscribesTo: topics },
+      { logUnknownEvents: false }
+    )
+    const seen: string[] = []
+    const receive = sub.sock.onmessage()
+    const send = (topic: string) =>
+      receive(sub.sock.sock.pack(['message::orders::' + topic, {}]))
+    for (const topic of topics) {
+      const handler = () => seen.push(topic)
+      sub.on(topic, handler)
+      send(topic)
+      sub.off(topic, handler)
+      send(topic)
+    }
+    t.deepEqual(seen, topics)
+    const handle = sub.prependListener('created', () => seen.push('leaked'), {
+      objectify: true,
+    })
+    if ('emitter' in handle) handle.off()
+    else t.fail('expected a listener handle')
+    send('created')
+    t.deepEqual(seen, topics)
+  }
+)

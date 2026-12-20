@@ -57,6 +57,21 @@ cote.off = (type: string, handler: Handler): Cote => {
   if (instance) instance.off(type, handler)
   return api
 }
+cote.publish = (topic: string, data?: unknown) =>
+  defaultInstance().publish(topic, data)
+cote.subscribe = (topic: string, handler: import('./types').Callback): Cote => {
+  defaultInstance().subscribe(topic, handler)
+  return api
+}
+cote.unsubscribe = (
+  topic: string,
+  handler: import('./types').Callback
+): Cote => {
+  instance?.unsubscribe(topic, handler)
+  return api
+}
+cote.sockend = <S extends import('./components/sockend').AnyServer>(io: S) =>
+  defaultInstance().sockend(io)
 cote.send = (...args: Parameters<Actor['send']>) =>
   defaultInstance().send(...args)
 
@@ -71,10 +86,17 @@ cote.TimeBalancedRequester = TimeBalancedRequester
 cote.PendingBalancedRequester = PendingBalancedRequester
 
 // The same runtime functions handle both dynamic and contract-checked calls.
-const api = cote as Cote
+const api = Object.defineProperty(
+  cote as typeof cote & { readonly publisher: Publisher },
+  'publisher',
+  { get: () => defaultInstance().publisher }
+) as Cote
 namespace api {
-  export type Actor<C extends Contracts.Contract<C> = never> =
-    Contracts.Actor<C>
+  export type Component = import('./components/component').default
+  export type Actor<
+    C extends Contracts.Contract<C> = never,
+    E = never,
+  > = Contracts.Actor<C, E>
   export type Requester<C extends Contracts.Contract<C> = never> =
     Contracts.Requester<C>
   export type Responder<C extends Contracts.Contract<C> = never> =
@@ -87,7 +109,7 @@ namespace api {
     C extends Contracts.Contract<C> = never,
   > = Contracts.Requester<C, InstanceType<typeof PendingBalancedRequester>>
   export type Sockend<
-    S extends import('socket.io').Server<any, any, any, any> =
+    S extends import('./components/sockend').AnyServer =
       import('socket.io').Server,
   > = import('./components/sockend').default<S>
   export type Monitor = InstanceType<typeof Monitor>
@@ -100,7 +122,8 @@ namespace api {
   export type PublisherAdvertisement = Advertisement
   export type SubscriberAdvertisement = Advertisement
   export type SockendAdvertisement = Advertisement
-  export type MonitorAdvertisement = Advertisement
+  export type MonitorAdvertisement =
+    import('./components/monitor').MonitorAdvertisement
   export type StatusAdvertisement = Advertisement
   export type Status = import('./types').PeerNode
   export type Event = Message

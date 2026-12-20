@@ -655,6 +655,48 @@ Handler matching supports `*` for one `::` segment and `**` for zero or more.
 Adding a handler can unblock queued requests. Set `timeout` or a per-request
 `__timeout` in milliseconds to limit the wait.
 
+#### Events and Socket.IO
+
+Use `subscribe` when every listening service should hear an event. Use
+`on` when one worker should handle a request and reply. Both APIs work on
+`cote` and on instances returned by `cote.create()`.
+
+```js
+const cote = require('cote')
+const scope = { key: 'shop', namespace: 'billing' }
+const payments = cote.create({
+  ...scope,
+  respondsTo: ['balance'],
+  broadcasts: ['paid'],
+})
+const receipts = cote.create(scope)
+
+function printReceipt({ orderId }) {
+  console.log('Paid', orderId)
+}
+
+receipts.subscribe('paid', printReceipt)
+payments.on('balance', async () => ({ cents: 1200 }))
+
+// For this demo, start discovery and wait for the first subscriber.
+payments.publisher.sock.sock.once('connect', () => {
+  payments.publish('paid', { orderId: 'A42' })
+})
+```
+
+Call `receipts.unsubscribe('paid', printReceipt)` to remove that listener.
+Actors interoperate with standalone Publishers and Subscribers. Reading
+`payments.publisher` starts the Publisher. Events are best effort and only
+reach connected subscribers. An immediate first publish can be lost during
+discovery. Use `send` when you need confirmation.
+
+With an existing Socket.IO server `io`, call `payments.sockend(io)` to
+connect the billing namespace. Clients on `/billing` can request `balance`
+and receive `paid`. List public requests in `respondsTo` and public events
+in `broadcasts`. Actor events are private to the service network by default.
+The returned [Sockend](#sockend) supports request transforms. Closing the
+instance detaches the bridge and leaves your Socket.IO server running.
+
 ### Requester
 
 Standalone Requesters keep their existing round-robin behavior across

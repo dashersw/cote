@@ -24,7 +24,7 @@ class Publisher extends Component {
     this.bindSocket()
   }
 
-  publish(topic: string, data: unknown) {
+  publish<T = unknown>(topic: string, data: T) {
     let namespace = ''
 
     if (this.advertisement.namespace) {

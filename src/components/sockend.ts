@@ -2,16 +2,40 @@ import type Discovery from './discovery'
 import Component from './component'
 import Configurable from './configurable'
 import type { Server, Socket } from 'socket.io'
-import type { Advertisement, DiscoveryOptions, Message } from '../types'
+import type {
+  Advertisement,
+  DiscoveryOptions,
+  Message,
+  BridgeSocket,
+  Callback,
+} from '../types'
 import Subscriber from './subscriber'
 import Requester from './requester'
 
 // The server determines the event maps and socket.data visible to transforms.
-type AnyServer = Server<any, any, any, any>
+interface LegacyEmitter {
+  emit(event: string, data: unknown): unknown
+}
+interface LegacyServer {
+  of(namespace: string): LegacyEmitter & {
+    sockets: Record<string, BridgeSocket>
+    on(event: 'connection', handler: (socket: BridgeSocket) => void): unknown
+    removeListener(
+      event: 'connection',
+      handler: (socket: BridgeSocket) => void
+    ): unknown
+    to(room: string): LegacyEmitter
+  }
+}
+export type AnyServer = Server<any, any, any, any> | LegacyServer
 type Client<S extends AnyServer> =
   S extends Server<infer In, infer Out, infer Between, infer Data>
     ? Socket<In, Out, Between, Data>
-    : never
+    : S extends {
+          of(name: string): { sockets: Record<string, infer LegacyClient> }
+        }
+      ? LegacyClient
+      : never
 @Configurable
 class Sockend<S extends AnyServer = Server> extends Component {
   declare static readonly environment: string
@@ -35,7 +59,11 @@ class Sockend<S extends AnyServer = Server> extends Component {
 
     this.startDiscovery()
 
-    const namespaces: Record<string, boolean> = {}
+    const cleanup: Array<() => void> = []
+    this.cleanup = () => {
+      for (const dispose of cleanup) dispose()
+    }
+    const namespaces = new Map<string, (topics: string[]) => void>()
 
     this.discovery.on('added', obj => {
       if (this.draining || this.closed) return
@@ -44,32 +72,54 @@ class Sockend<S extends AnyServer = Server> extends Component {
       if (!Array.isArray(obj.advertisement.respondsTo)) return
 
       const namespace = obj.advertisement.namespace
+      if (
+        advertisement.routeByType &&
+        advertisement.namespace &&
+        namespace !== advertisement.namespace
+      )
+        return
       const normalizedNamespace = namespace || ''
 
-      if (namespaces['/' + normalizedNamespace]) return
-
-      namespaces['/' + normalizedNamespace] = true
+      const extend = namespaces.get(normalizedNamespace)
+      if (extend) {
+        if (advertisement.routeByType) extend(obj.advertisement.respondsTo)
+        return
+      }
       obj.namespace = namespace
 
       const requester = new Requester(
         {
           name: 'sockendReq',
+          routeByType: advertisement.routeByType,
           namespace,
           key: originalKey,
         },
         discoveryOptions
       )
+      cleanup.push(() => requester.close())
       obj.requester = requester
 
+      if (advertisement.routeByType) {
+        requester.accepts = (peer, type) =>
+          peer.route!.node.advertisement.respondsTo!.includes(type)
+      }
       const originalRequestOnAdded = requester.onAdded.bind(requester)
       requester.onAdded = obj => {
         if (!Array.isArray(obj.advertisement.respondsTo)) return
         originalRequestOnAdded(obj)
       }
 
-      obj.requesterSocketHandler = socket => {
-        obj.advertisement.respondsTo!.forEach(topic => {
-          socket.on(topic, (data, cb) => {
+      const topics = new Set(obj.advertisement.respondsTo)
+      const listeners = new WeakMap<BridgeSocket, Map<string, Callback>>()
+      const attach = (socket: BridgeSocket) => {
+        let handlers = listeners.get(socket)
+        if (!handlers) {
+          handlers = new Map()
+          listeners.set(socket, handlers)
+        }
+        for (const topic of topics) {
+          if (handlers.has(topic)) continue
+          const handle: Callback = (data, cb) => {
             if (typeof data == 'function' && typeof cb == 'undefined') {
               cb = data
               data = {}
@@ -86,17 +136,37 @@ class Sockend<S extends AnyServer = Server> extends Component {
             )
 
             requester.send(data, cb)
-          })
-        })
+          }
+          handlers.set(topic, handle)
+          socket.on(topic, handle)
+        }
       }
+      obj.requesterSocketHandler = attach
 
       let server = io.of('/')
       if (namespace) server = io.of('/' + namespace)
       server.on('connection', obj.requesterSocketHandler)
 
-      for (const socket of server.sockets.values()) {
+      // Socket.IO 2 stores connected sockets by ID. Versions 3+ use a Map.
+      const clients = () =>
+        server.sockets instanceof Map
+          ? server.sockets.values()
+          : Object.values(server.sockets)
+      for (const socket of clients()) {
         obj.requesterSocketHandler(socket)
       }
+      namespaces.set(normalizedNamespace, added => {
+        for (const topic of added) topics.add(topic)
+        for (const socket of clients()) attach(socket)
+      })
+      cleanup.push(() => {
+        server.removeListener('connection', attach)
+        for (const socket of clients()) {
+          const handlers = listeners.get(socket)!
+          for (const [topic, handle] of handlers)
+            socket.removeListener(topic, handle)
+        }
+      })
     })
 
     const publisherNamespaces: Record<string, boolean> = {}
@@ -104,14 +174,24 @@ class Sockend<S extends AnyServer = Server> extends Component {
     this.discovery.on('added', obj => {
       if (this.draining || this.closed) return
       if (obj.advertisement.axon_type != 'pub-emitter') return
+      if (obj.advertisement.broadcasts?.length === 0) return
       if (obj.advertisement.key != this.advertisement.key) return
 
       const namespace = obj.advertisement.namespace
+      if (
+        advertisement.routeByType &&
+        advertisement.namespace &&
+        namespace !== advertisement.namespace
+      )
+        return
       const normalizedNamespace = namespace || ''
 
-      if (publisherNamespaces['/' + normalizedNamespace]) return
-
-      publisherNamespaces['/' + normalizedNamespace] = true
+      // Each exposure list needs its own subscriber so one service cannot
+      // expose another service's private events in the same namespace.
+      const broadcasts = JSON.stringify(obj.advertisement.broadcasts)
+      const group = JSON.stringify([normalizedNamespace, broadcasts])
+      if (publisherNamespaces[group]) return
+      publisherNamespaces[group] = true
       obj.namespace = namespace
 
       const subscriber = new Subscriber(
@@ -124,8 +204,14 @@ class Sockend<S extends AnyServer = Server> extends Component {
         discoveryOptions
       )
 
+      const connect = subscriber.onAdded.bind(subscriber)
+      subscriber.onAdded = node => {
+        if (JSON.stringify(node.advertisement.broadcasts) !== broadcasts) return
+        connect(node)
+      }
       subscriber.onMonitorAdded = () => {}
 
+      cleanup.push(() => subscriber.close())
       obj.subscriber = subscriber
 
       subscriber.on('**', function (this: Subscriber, data) {

@@ -1,6 +1,6 @@
 import Component from './component'
 import Configurable from './configurable'
-import type { Callback, Message, PeerNode, Handler } from '../types'
+import type { Callback, Message, PeerNode } from '../types'
 import type { Advertisement, DiscoveryOptions } from '../types'
 import type { Transport } from '../transport'
 import protocol from './drain-protocol'
@@ -110,8 +110,12 @@ class Responder extends Component {
     type: 'cote:added' | 'cote:removed',
     listener: (node: PeerNode) => void
   ): this | void
-  on(type: string, listener: Handler): this | void
-  on(type: string, listener: Listener) {
+  on<T extends Message = Message>(
+    type: string | string[],
+    listener: (event: T, reply: Callback) => unknown
+  ): this | void
+  on(type: string | string[], listener: Listener) {
+    if (Array.isArray(type)) type = type.join('::')
     if (this.routeByType) return super.on(type, listener)
     super.on(type, listener)
   }

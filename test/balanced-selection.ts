@@ -88,3 +88,85 @@ test.serial(
     t.is(b.average, client.CALCULATION_TIMEOUT - 3)
   }
 )
+
+test('pending callback replacement and repeated removal never leak or double decrement', t => {
+  const client = new PendingBalancedRequester({ name: 'replace' })
+  t.teardown(() => client.close())
+  const a: Peer = new Socket(),
+    b: Peer = new Socket()
+  const table = client.sock.callbacks
+  table.id = Object.assign(() => {}, { sock: a })
+  table.id = Object.assign(() => {}, { sock: b })
+  t.deepEqual([a.count, b.count], [0, 1])
+  delete table.id
+  delete table.id
+  t.is(b.count, 0)
+})
+
+test.serial(
+  'time balancing distributes a cold burst and ignores expired completions',
+  t => {
+    const clock = sinon.useFakeTimers({ now: 100, toFake: ['Date'] })
+    t.teardown(() => clock.restore())
+    const client = new TimeBalancedRequester({ name: 'cold' })
+    t.teardown(() => client.close())
+    client.MAX_REQUESTS = 10000
+    const peers: Peer[] = [
+      new Socket(),
+      new Socket(),
+      new Socket(),
+      new Socket(),
+    ]
+    const callbacks = Array.from({ length: 4000 }, () =>
+      client.trackResponse(client.selectSocket(peers))
+    )
+    t.deepEqual(
+      peers.map(p => p.samples!.length),
+      [1000, 1000, 1000, 1000]
+    )
+    clock.tick(client.CALCULATION_TIMEOUT + 1)
+    client.selectSocket(peers)
+    callbacks[0]([])
+    client.trackResponse(peers[0])
+    clock.tick(5)
+    client.selectSocket(peers)
+    t.is(peers[0].average, 5)
+  }
+)
+
+test.serial(
+  'time balancing prefers fast replies but spills a growing queue to the slower peer',
+  t => {
+    const clock = sinon.useFakeTimers({ now: 100, toFake: ['Date'] })
+    t.teardown(() => clock.restore())
+    const client = new TimeBalancedRequester({ name: 'warm' })
+    t.teardown(() => client.close())
+    client.MAX_REQUESTS = 10000
+    const peers: Peer[] = [new Socket(), new Socket()]
+    const fast = client.trackResponse(client.selectSocket(peers))
+    const slow = client.trackResponse(client.selectSocket(peers))
+    clock.tick(5)
+    fast([])
+    clock.tick(15)
+    slow([])
+    t.is(client.selectSocket(peers), peers[0])
+    const counts = [0, 0]
+    const due = Array.from(
+      { length: 120 },
+      () => [] as Array<(args: unknown[]) => void>
+    )
+    for (let i = 0; i < 100; i++) {
+      for (const finish of due[i]) finish([])
+      for (let j = 0; j < 10; j++) {
+        const selected = client.selectSocket(peers)
+        counts[peers.indexOf(selected)]++
+        due[i + (selected === peers[0] ? 5 : 20)].push(
+          client.trackResponse(selected)
+        )
+      }
+      clock.tick(1)
+    }
+    t.true(counts[0] > 4 * counts[1])
+    t.true(counts[1] > 10)
+  }
+)

@@ -151,14 +151,39 @@ interface Requests<C extends Contract<C>> {
   off<K extends Key<C>>(type: K, handler: Handle<C, K>): this
   send: Send<C>
 }
-export type Actor<C extends Contract<C> = never> = Omit<
+interface DynamicEvents {
+  readonly publisher: Publisher
+  publish<T = unknown>(topic: string, data?: T): void
+  subscribe<T = any>(topic: string, handler: (data: T) => void): this
+  unsubscribe<T = any>(topic: string, handler: (data: T) => void): this
+}
+interface Events<E> {
+  readonly publisher: Publisher<E>
+  publish<K extends Key<E>>(topic: K, ...args: EventArgs<E[K]>): void
+  subscribe<K extends Key<E>>(
+    topic: K,
+    handler: (...args: EventArgs<E[K]>) => void
+  ): this
+  unsubscribe<K extends Key<E>>(
+    topic: K,
+    handler: (...args: EventArgs<E[K]>) => void
+  ): this
+}
+export type Actor<C extends Contract<C> = never, E = never> = Omit<
   ActorImpl,
-  'send' | 'on' | 'off' | 'requester' | 'responder'
-> & { requester?: Requester<C>; responder?: Responder<C> } & ([C] extends [
-    never,
-  ]
-    ? DynamicRequests
-    : Requests<C>)
+  | keyof DynamicEvents
+  | 'subscriber'
+  | 'send'
+  | 'on'
+  | 'off'
+  | 'requester'
+  | 'responder'
+> &
+  ([E] extends [never] ? DynamicEvents : Events<E>) & {
+    subscriber?: Subscriber<E>
+    requester?: Requester<C>
+    responder?: Responder<C>
+  } & ([C] extends [never] ? DynamicRequests : Requests<C>)
 
 export type Requester<
   C extends Contract<C> = never,
@@ -223,13 +248,14 @@ type ClientConstructor<T extends typeof RequesterImpl> = Statics<T> & {
     ...args: ConstructorParameters<T>
   ): Requester<C, InstanceType<T>>
 }
-export interface Cote extends DynamicRequests {
+export interface Cote extends DynamicRequests, DynamicEvents {
+  sockend: ActorImpl['sockend']
   (options?: DiscoveryOptions): Cote
-  /** Create an independent requester/responder pair. Connections open on demand. */
-  create<C extends Contract<C> = never>(
+  /** Create an independent actor. Connections open on demand. */
+  create<C extends Contract<C> = never, E = never>(
     options?: ActorOptions,
     discoveryOptions?: DiscoveryOptions
-  ): Actor<C>
+  ): Actor<C, E>
   /** Stop accepting work, finish in-flight requests and close all components. */
   drain(options?: DrainOptions): Promise<void>
   Requester: ClientConstructor<typeof RequesterImpl>

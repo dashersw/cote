@@ -121,6 +121,11 @@ console.log(result.total) // 5
 Set `routeByType: true` on both sides to opt into handler-based routing.
 `cote.create()` enables it automatically.
 
+Pending balancing chooses the eligible peer with the fewest outstanding
+calls. Time balancing distributes a cold burst by backlog, then weighs
+recent latency against outstanding work and periodically samples another
+peer. The timing metadata reports latency in milliseconds before weighting.
+
 With a callback, `PendingBalancedRequester.send` returns the selected peer’s
 ID when it dispatches immediately and `undefined` when it queues the request.
 A `TimeBalancedRequester` callback can read `timing?.averageTime` from its
@@ -142,6 +147,24 @@ const sink = new cote.Subscriber<Events>({ name: 'orders' })
 sink.on('paid', ({ orderId, cents }) => console.log(orderId, cents))
 ```
 
+Pass an event map as the second type argument to keep requests and events
+separate. Both arguments are optional. Use `cote.create<never, Events>()`
+for typed events with dynamic request names.
+
+```ts
+type Billing = { balance: () => { cents: number } }
+const billing = cote.create<Billing, Events>({
+  namespace: 'billing',
+  respondsTo: ['balance'],
+  broadcasts: ['paid'],
+})
+billing.on('balance', async () => ({ cents: 1200 }))
+billing.subscribe('paid', ({ orderId }) => console.log(orderId))
+// Once subscribers are connected
+billing.publish('paid', { orderId: 'A42', cents: 500 })
+```
+
+`billing.sockend(io)` and `cote.sockend(io)` return a typed Sockend.
 Sockend infers the Socket.IO event maps and socket data from your server.
 For example, if your authentication middleware sets `socket.data.userId`,
 you can attach it to every request before forwarding it.
@@ -202,3 +225,10 @@ Run `npm ci` to install dependencies and build the package. Run
 compiles and runs the integration suite. `npm run test:package` installs
 a local tarball in a temporary project and checks all four import forms,
 type errors and language-service completions.
+
+For a heavier local run, use `npm run test:stress`. It kills a child
+responder after 1,024 requests reach its handler, checks that none are
+replayed, then verifies 2,048 new requests against a replacement. It also
+runs 100,000 requests with 512 in flight and separate bursts of 8,000 to
+10,000 requests. The throughput measurements use local sockets and four
+responders in the caller's process. They are not production capacity estimates.

@@ -1,5 +1,4 @@
 import type { RedisOptions } from 'ioredis'
-import type { Socket } from 'socket.io'
 import type Requester from './components/requester'
 import type Subscriber from './components/subscriber'
 
@@ -66,6 +65,10 @@ export interface LocalNode {
   processCommand: string
   advertisement: Advertisement & { type: string }
 }
+export interface BridgeSocket {
+  removeListener(event: string, listener: Callback): unknown
+  on(event: string, listener: Callback): unknown
+}
 export interface PeerNode extends LocalNode {
   lastSeen: number
   port: number
@@ -74,7 +77,7 @@ export interface PeerNode extends LocalNode {
   namespace?: string
   requester?: Requester
   subscriber?: Subscriber
-  requesterSocketHandler?: (socket: Socket) => void
+  requesterSocketHandler?: (socket: BridgeSocket) => void
 }
 export interface Message {
   type: string
