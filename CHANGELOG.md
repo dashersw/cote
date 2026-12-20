@@ -1,5 +1,19 @@
 # Changelog
 
+## [v1.3.0](https://github.com/dashersw/cote/tree/v1.3.0) (2026-12-20)
+
+[Full Changelog](https://github.com/dashersw/cote/compare/v1.2.2...v1.3.0)
+
+- Register and remove handlers with `cote.on()` and `cote.off()`, send requests with `cote.send()`, and create independent instances with `cote.create()`.
+- Route requests by registered handler and balance each request type independently. Standalone Requesters and Responders retain their existing defaults. Set `routeByType: true` on both sides to opt in.
+- Serialize port lookups so components starting together on Linux can bind to distinct ports.
+
+## [v1.2.2](https://github.com/dashersw/cote/tree/v1.2.2) (2026-12-20)
+
+[Full Changelog](https://github.com/dashersw/cote/compare/v1.2.1...v1.2.2)
+
+- Limit `@dashersw/node-discover` to `~1.0.7` so fresh installs avoid the Node.js 22 requirement introduced in 1.1.0.
+
 ## [v1.2.1](https://github.com/dashersw/cote/tree/v1.2.1) (2026-12-20)
 
 [Full Changelog](https://github.com/dashersw/cote/compare/v1.2.0...v1.2.1)
