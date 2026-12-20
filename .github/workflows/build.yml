@@ -24,3 +24,12 @@ jobs:
       - run: npm run lint
       # Test files bind real sockets and share a port range.
       - run: npm test -- --concurrency=1
+      - name: Generate LCOV report
+        if: matrix.node == 26
+        run: npm run coverage -- --reporter=lcovonly
+      - name: Upload coverage to Coveralls
+        if: matrix.node == 26
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        with:
+          file: coverage/lcov.info
+          fail-on-error: true

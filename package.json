@@ -49,7 +49,6 @@
     "async": "^3.2.6",
     "ava": "^8.6.0",
     "commander": "^15.1.0",
-    "coveralls": "^3.1.1",
     "eslint": "^10.17.0",
     "humanize-number": "^0.0.2",
     "nyc": "^18.0.0",
@@ -58,5 +57,16 @@
     "socket.io-client": "^4.8.4",
     "@eslint/js": "^10.0.1",
     "globals": "^17.15.0"
+  },
+  "overrides": {
+    "nyc": {
+      "glob": "^15.0.9",
+      "test-exclude": {
+        "minimatch": "^11.0.19"
+      }
+    },
+    "@mapbox/node-pre-gyp": {
+      "tar": "^8.1.10"
+    }
   }
 }

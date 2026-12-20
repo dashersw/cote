@@ -6,7 +6,7 @@ cote — A Node.js library for building zero-configuration microservices
 [![npm version](https://badge.fury.io/js/cote.svg)](https://badge.fury.io/js/cote)
 [![Build status](https://github.com/dashersw/cote/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/dashersw/cote/actions/workflows/build.yml)
 [![Coverage Status](https://coveralls.io/repos/github/dashersw/cote/badge.svg)](https://coveralls.io/github/dashersw/cote)
-[![Production dependency audit](https://github.com/dashersw/cote/actions/workflows/dependencies.yml/badge.svg?branch=master)](https://github.com/dashersw/cote/actions/workflows/dependencies.yml)
+[![Dependency audit](https://github.com/dashersw/cote/actions/workflows/dependencies.yml/badge.svg?branch=master)](https://github.com/dashersw/cote/actions/workflows/dependencies.yml)
 [![GitHub license](https://img.shields.io/badge/license-MIT-blue.svg)](https://raw.githubusercontent.com/dashersw/cote/master/LICENSE)
 [![FOSSA Status](https://app.fossa.io/api/projects/git%2Bgithub.com%2Fdashersw%2Fcote.svg?type=shield)](https://app.fossa.io/projects/git%2Bgithub.com%2Fdashersw%2Fcote?ref=badge_shield)
 
