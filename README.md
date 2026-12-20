@@ -4,15 +4,56 @@ cote — A Node.js library for building zero-configuration microservices
 ====
 
 [![npm version](https://badge.fury.io/js/cote.svg)](https://badge.fury.io/js/cote)
-[![Build Status](https://travis-ci.org/dashersw/cote.svg?branch=master)](https://travis-ci.org/dashersw/cote)
+[![Build status](https://github.com/dashersw/cote/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/dashersw/cote/actions/workflows/build.yml)
 [![Coverage Status](https://coveralls.io/repos/github/dashersw/cote/badge.svg)](https://coveralls.io/github/dashersw/cote)
-[![dependencies Status](https://david-dm.org/dashersw/cote/status.svg)](https://david-dm.org/dashersw/cote)
+[![Production dependency audit](https://github.com/dashersw/cote/actions/workflows/dependencies.yml/badge.svg?branch=master)](https://github.com/dashersw/cote/actions/workflows/dependencies.yml)
 [![GitHub license](https://img.shields.io/badge/license-MIT-blue.svg)](https://raw.githubusercontent.com/dashersw/cote/master/LICENSE)
 [![FOSSA Status](https://app.fossa.io/api/projects/git%2Bgithub.com%2Fdashersw%2Fcote.svg?type=shield)](https://app.fossa.io/projects/git%2Bgithub.com%2Fdashersw%2Fcote?ref=badge_shield)
 
 **cote lets you write zero-configuration microservices in Node.js without nginx,
 haproxy, redis, rabbitmq or _anything else_. It is batteries — and chargers! —
 included.**
+
+**Build Node.js microservices with two calls.** Register a handler with
+`cote.on()` and call it from another process with `cote.send()`. Cote discovers
+services on your network and sends requests directly over TCP.
+
+## Your first request
+
+Save this as **math.js** and run `node math.js`.
+
+```js
+const cote = require('cote')
+
+cote.on('sum', async ({ a, b }) => a + b)
+```
+
+In a second terminal, run **client.js** with `node client.js`.
+
+```js
+const cote = require('cote')
+
+cote.send('sum', { a: 2, b: 3 })
+  .then(console.log) // 5
+  .finally(() => cote.drain())
+```
+
+You can run these files anyway you like — on a single machine or scaled out to
+hundreds of machines in different datacenters — and they will *just work*. No
+configuration, no third party components, no nginx, no kafka, no consul and
+**only** Node.js. cote is batteries — and chargers — included!
+
+Try starting the client first. Its request waits until the math service
+appears. Start a second copy of the service and a long-running client will
+balance requests between both once connected.
+
+**Different services can share a request type.** If one handles `sum` and
+`product` and another handles `sum` and `average`, either can answer `sum`.
+Only the second receives `average`. Cote learns what each service handles
+from its registered listeners.
+
+Use [`cote.create()`](#simple-request-api) for independent instances, or see
+[how routing works](docs/requests.md) for a complete example.
 
 Join us on
 [![cote Slack](http://slack.cotejs.org/badge.svg)](http://slack.cotejs.org)
@@ -28,27 +69,6 @@ for anything related to cote.
 - **Scalable:** Horizontally scale to any number of machines
 - **Performant:** Process thousands of messages per second
 - **Humanized API:** Extremely simple to get started with a reasonable API!
-
-Develop your first microservices in under two minutes:
-----
-in `time-service.js`...
-```js
-const cote = require('cote')
-
-cote.on('time', async () => new Date().toISOString())
-```
-
-in `client.js`...
-```js
-const cote = require('cote')
-
-cote.send('time').then(console.log)
-```
-
-You can run these files anyway you like — on a single machine or scaled out to
-hundreds of machines in different datacenters — and they will *just work*. No
-configuration, no third party components, no nginx, no kafka, no consul and
-**only** Node.js. cote is batteries — and chargers — included!
 
 Microservices case study
 ----
@@ -73,6 +93,7 @@ features. The case study implements a scalable microservices application
 via Docker and can scale to multiple machines.
 
 ## Table of Contents
+1. [Your first request](#your-first-request)
 1. [Motivation](#motivation)
 1. [Getting started](#getting-started)
     1. [Introduction to cote](#introduction-to-cote)
@@ -168,18 +189,10 @@ npm install cote
 
 ### Using cote for the first time
 
-Whether you want to integrate cote with an existing web application — e.g.
-based on express.js as exemplified
-[here](https://github.com/dashersw/cote-workshop/blob/master/admin/server.js)
-— or you want to rewrite a portion of your monolith, or you want to rewrite a
-few microservices with cote, all you need to do is to instantiate a few of
-cote's components (e.g. [Responder](#responder), [Requester](#requester),
-[Publisher](#publisher), [Subscriber](#subscriber)) depending on
-your needs, and they will start communicating automatically. While one component
-per process might be enough for simple applications or for tiny microservices, a
-complex application would require close communication and collaboration of
-multiple microservices. Hence, you may instantiate multiple components in a
-single process / service / application.
+For a first service, start with [`cote.on` and `cote.send`](#your-first-request).
+Use [`cote.create`](#simple-request-api) when one process needs to participate
+in several groups. The following sections show how to use the underlying
+components directly, including [publishers and subscribers](#publisher).
 
 ### Implementing a request-response mechanism
 
