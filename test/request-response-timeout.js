@@ -102,14 +102,16 @@ test.cb(
       setTimeout(() => cb(null, { message: 'Faster!' }), 1000)
     })
 
-    requester.send(
-      { type: 'Be quick or be dead', __timeout: 2000 },
-      (err, res) => {
-        t.is(err, null)
-        t.is(res.message, 'Faster!')
-        t.end()
-      }
-    )
+    requester.sock.once('connect', () => {
+      requester.send(
+        { type: 'Be quick or be dead', __timeout: 2000 },
+        (err, res) => {
+          t.is(err, null)
+          t.deepEqual(res, { message: 'Faster!' })
+          t.end()
+        }
+      )
+    })
   }
 )
 
@@ -132,10 +134,12 @@ test.cb(
       setTimeout(() => cb(null, { message: 'Faster!' }), 1000)
     })
 
-    requester.send({ type: 'Be quick or be dead' }, (err, res) => {
-      t.is(err, null)
-      t.is(res.message, 'Faster!')
-      t.end()
+    requester.sock.once('connect', () => {
+      requester.send({ type: 'Be quick or be dead' }, (err, res) => {
+        t.is(err, null)
+        t.deepEqual(res, { message: 'Faster!' })
+        t.end()
+      })
     })
   }
 )
@@ -160,10 +164,12 @@ test.cb(
       setTimeout(() => cb(null, { message: 'Faster!' }), 1000)
     })
 
-    requester.send({ type: 'Be quick or be dead' }, (err, res) => {
-      t.is(err, null)
-      t.is(res.message, 'Faster!')
-      t.end()
+    requester.sock.once('connect', () => {
+      requester.send({ type: 'Be quick or be dead' }, (err, res) => {
+        t.is(err, null)
+        t.deepEqual(res, { message: 'Faster!' })
+        t.end()
+      })
     })
   }
 )

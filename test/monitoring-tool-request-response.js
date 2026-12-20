@@ -53,13 +53,19 @@ test.cb('Discover req&res', t => {
   })
 })
 
+function serverUrl(server) {
+  const { address, port } = server.address()
+  const host = address === '::' ? '[::1]' : '127.0.0.1'
+  return `http://${host}:${port}`
+}
+
 test.serial.cb('Render index.html', t => {
   const monitoringTool = new MonitoringTool()
 
-  monitoringTool.server.on('listening', s => {
-    const { address, port } = monitoringTool.server.address()
+  monitoringTool.server.once('listening', () => {
     setTimeout(() => {
-      request.get(`http://${address}:${port}`, (err, response, body) => {
+      request.get(serverUrl(monitoringTool.server), (err, response, body) => {
+        if (err) return t.end(err)
         t.is(
           body,
           fs.readFileSync('./src/monitoring-tool/frontend/index.html', 'utf8')
@@ -73,18 +79,16 @@ test.serial.cb('Render index.html', t => {
 test.serial.cb('Cannot render index.html', t => {
   const monitoringTool = new MonitoringTool()
 
-  monitoringTool.server.on('listening', s => {
-    const { address, port } = monitoringTool.server.address()
-
+  monitoringTool.server.once('listening', () => {
     const stub = sinon
       .stub(fs, 'readFile')
       .callsFake((filename, cb) => cb('error!'))
 
-    request.get(`http://${address}:${port}`, (err, response, body) => {
+    request.get(serverUrl(monitoringTool.server), (err, response, body) => {
+      stub.restore()
+      if (err) return t.end(err)
       t.is(response.statusCode, 500)
       t.is(body, 'Error loading index.html')
-
-      stub.restore()
       t.end()
     })
   })
