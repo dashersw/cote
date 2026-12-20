@@ -1,4 +1,5 @@
 const test = require('ava').default
+const Component = require('../src/components/component')
 const sinon = require('sinon')
 const portfinder = require('portfinder')
 const { EventEmitter } = require('events')
@@ -52,7 +53,7 @@ test.serial('a connection completing after close is destroyed', t => {
 })
 
 test.serial('a late bind cannot restart discovery after repeated close', t => {
-  sinon.stub(portfinder, 'getPort')
+  sinon.stub(Component.prototype, 'bindSocket')
   const service = new cote.Responder({ name: 'worker' })
   const close = sinon.spy(service.sock, 'close')
   service.close()
@@ -76,6 +77,7 @@ test.serial('component port lookup errors propagate before binding', t => {
 test.serial(
   'monitor HTTP listener reports a failed lookup and ignores late startup',
   async t => {
+    sinon.stub(Component.prototype, 'bindSocket')
     const lookup = sinon.stub(portfinder, 'getPort')
     const tool = new cote.MonitoringTool(5050)
     const onPort = lookup.getCalls().find(call => call.args[0].port === 5050)
@@ -94,7 +96,7 @@ test.serial(
 test.serial(
   'a late connection acknowledges drain and closes in the same event',
   async t => {
-    sinon.stub(portfinder, 'getPort')
+    sinon.stub(Component.prototype, 'bindSocket')
     const service = new cote.Responder({ name: 'worker' })
     service.beginDrain()
     const peer = new EventEmitter()
@@ -119,7 +121,7 @@ test.serial(
 test.serial(
   'unknown requests can be ignored without logging or creating work',
   t => {
-    sinon.stub(portfinder, 'getPort')
+    sinon.stub(Component.prototype, 'bindSocket')
     const service = new cote.Responder(
       { name: 'worker' },
       { logUnknownEvents: false }
@@ -132,7 +134,7 @@ test.serial(
 )
 
 test.serial('a duplicate reply cannot complete a request twice', t => {
-  sinon.stub(portfinder, 'getPort')
+  sinon.stub(Component.prototype, 'bindSocket')
   const service = new cote.Responder({ name: 'worker' })
   const write = sinon.spy()
   service.on('ping', (req, reply) => {
@@ -229,7 +231,7 @@ test.serial('monitor status matches host names when addresses differ', t => {
 test.serial(
   'the monitor displays a placeholder for a node without a listening port',
   t => {
-    sinon.stub(portfinder, 'getPort')
+    sinon.stub(Component.prototype, 'bindSocket')
     const clock = sinon.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout'],
     })
@@ -260,7 +262,7 @@ test.serial(
 test.serial(
   'removing one destination preserves the remaining monitor links',
   t => {
-    sinon.stub(portfinder, 'getPort')
+    sinon.stub(Component.prototype, 'bindSocket')
     const { monitor } = new cote.MonitoringTool()
     monitor.sock.sock.emit('bind')
     const discovery = monitor.discovery
@@ -271,5 +273,35 @@ test.serial(
     t.deepEqual(nodes, ['b'])
     discovery.emit('removed', { id: 'b', advertisement: {} })
     t.deepEqual(nodes, [])
+  }
+)
+
+test.serial(
+  'concurrent responders probe one port at a time and bind distinct ports',
+  async t => {
+    const getPort = portfinder.getPort
+    let active = 0
+    let peak = 0
+    sinon.stub(portfinder, 'getPort').callsFake((options, done) => {
+      peak = Math.max(peak, ++active)
+      getPort(options, (error, port) => {
+        active--
+        done(error, port)
+      })
+    })
+    const workers = Array.from(
+      { length: 6 },
+      () => new cote.Responder({ name: 'worker' })
+    )
+    await Promise.all(
+      workers.map(
+        worker => new Promise(resolve => worker.sock.once('bind', resolve))
+      )
+    )
+    t.is(peak, 1)
+    t.is(
+      new Set(workers.map(worker => worker.sock.server.address().port)).size,
+      workers.length
+    )
   }
 )

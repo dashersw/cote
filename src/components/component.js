@@ -3,6 +3,23 @@ const portfinder = require('portfinder')
 const lifecycle = require('../drain')
 const Discovery = require('./discovery')
 
+// Concurrent portfinder scans can chase one another across interfaces on
+// Linux. Start the next scan only after the previous component calls bind.
+const scans = []
+function findPort(options, callback) {
+  function scan() {
+    portfinder.getPort(options, (err, port) => {
+      try {
+        callback(err, port)
+      } finally {
+        scans.shift()
+        if (scans.length) scans[0]()
+      }
+    })
+  }
+  if (scans.push(scan) === 1) scan()
+}
+
 module.exports = class Component extends EventEmitter {
   constructor(advertisement, discoveryOptions = {}) {
     super({
@@ -26,7 +43,7 @@ module.exports = class Component extends EventEmitter {
 
   bindSocket(port = this.advertisement.port) {
     const host = this.discoveryOptions.address
-    portfinder.getPort({ host, port }, (err, available) => {
+    findPort({ host, port }, (err, available) => {
       if (this.closed || this.draining) return
       if (err) throw err
       this.advertisement.port = +available

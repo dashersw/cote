@@ -162,7 +162,7 @@ test.cb('Does not try to reconnect twice to the same responder', t => {
   })
 })
 
-test.cb('Responder reruns portfinder on EADDRINUSE error', t => {
+test.serial.cb('Responder reruns portfinder on EADDRINUSE error', t => {
   const key = r.generate()
 
   const responder = new Responder({ name: `${t.title}: keyed publisher`, key })
@@ -176,6 +176,8 @@ test.cb('Responder reruns portfinder on EADDRINUSE error', t => {
     t.true(portfinder.getPort.calledOnce)
     t.is(portfinder.getPort.firstCall.args[0].port, responder.advertisement.port + 1)
 
+    responder.close()
+    portfinder.getPort.firstCall.args[1](null, 8001)
     portfinder.getPort.restore()
     t.pass()
     t.end()
