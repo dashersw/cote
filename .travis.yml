@@ -3,7 +3,6 @@ env:
   - NODE_OPTIONS=--max_old_space_size=4096
 matrix:
   include:
-  - node_js: '22'
   - node_js: '24'
   - node_js: '26'
     after_success:

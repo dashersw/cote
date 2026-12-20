@@ -1,5 +1,12 @@
 # Changelog
 
+## [v2.0.0](https://github.com/dashersw/cote/tree/v2.0.0) (2026-12-20)
+
+[Full Changelog](https://github.com/dashersw/cote/compare/v1.3.0...v2.0.0)
+
+- **Breaking change** — Cote now requires Node.js 24 or later. Upgrade Node.js before installing Cote 2, or stay on `cote@1` while migrating.
+- Update `@dashersw/node-discover` to `^1.1.0`, which uses ioredis 6 for Redis discovery. The request and messaging APIs are unchanged from 1.3.0.
+
 ## [v1.3.0](https://github.com/dashersw/cote/tree/v1.3.0) (2026-12-20)
 
 [Full Changelog](https://github.com/dashersw/cote/compare/v1.2.2...v1.3.0)

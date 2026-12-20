@@ -20,6 +20,8 @@ services on your network and sends requests directly over TCP.
 
 ## Your first request
 
+Cote 2 requires Node.js 24 or later. Install it with `npm install cote`.
+
 Save this as **math.js** and run `node math.js`.
 
 ```js
@@ -181,7 +183,11 @@ most importantly, cheap.
 cote is a Node.js library for building microservices applications. It's
 available as an [npm package](https://npmjs.org/package/cote).
 
-Install cote locally via npm:
+Cote 2 requires Node.js 24 or later and uses `@dashersw/node-discover` 1.1
+with ioredis 6 for Redis discovery. If you need to stay on an older Node.js
+runtime, use `npm install cote@1` until you upgrade.
+
+Install cote locally with npm.
 
 ```bash
 npm install cote
@@ -1394,7 +1400,7 @@ varying reasons.
 In these cases, in order to let cote work, we developed a plugin mechanism to
 accommodate different solutions that can serve as the automated service
 discovery tool. Currently, redis is supported out of the box, and cote
-makes use of the [node_redis](https://github.com/NodeRedis/node_redis)
+makes use of the [ioredis](https://github.com/redis/ioredis)
 library, in case you want to use redis as the central discovery tool. If you
 need to use anything other than redis, please open
 [a new issue](https://github.com/dashersw/cote/issues/new) and we may be
@@ -1417,7 +1423,7 @@ can still use IP broadcast/multicast locally, with the same source code.
 That's why cote uses environment variables that start with
 `COTE_DISCOVERY_REDIS`. cote transforms any environment variable that
 starts with `COTE_DISCOVERY_REDIS` to proper configuration for the
-[node_redis](https://github.com/NodeRedis/node_redis) library. For example,
+[ioredis](https://github.com/redis/ioredis) library. For example,
 `COTE_DISCOVERY_REDIS_URL=redis` becomes `{ url: 'redis' }` and
 `COTE_DISCOVERY_REDIS_HOST=redis COTE_DISCOVERY_REDIS_PORT=6379` becomes
 `{ host: 'redis', port: '6379' }`.
@@ -1431,7 +1437,7 @@ starts with `COTE_DISCOVERY_REDIS` to proper configuration for the
 | `DISCOVERY_HOSTNAME`          | This defaults to your machine's `hostname`. If this is not routable you need to set this to the routable IP address of this instance.
 
 cote also supports other connection options supported by
-[node_redis](https://github.com/NodeRedis/node_redis) in the same manner.
+[ioredis](https://github.com/redis/ioredis) in the same manner.
 
 #### Example
 
