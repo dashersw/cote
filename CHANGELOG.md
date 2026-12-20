@@ -1,5 +1,12 @@
 # Changelog
 
+## [v2.0.1](https://github.com/dashersw/cote/tree/v2.0.1) (2026-12-20)
+
+[Full Changelog](https://github.com/dashersw/cote/compare/v2.0.0...v2.0.1)
+
+- Document the Node.js 24 requirement, Redis discovery changes, and how cote routes requests between services with different handlers.
+- Fix development dependency audit findings and move Coveralls reporting to GitHub Actions. Runtime dependencies are unchanged.
+
 ## [v2.0.0](https://github.com/dashersw/cote/tree/v2.0.0) (2026-12-20)
 
 [Full Changelog](https://github.com/dashersw/cote/compare/v1.3.0...v2.0.0)

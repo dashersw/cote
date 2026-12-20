@@ -18,6 +18,24 @@ included.**
 `cote.on()` and call it from another process with `cote.send()`. Cote discovers
 services on your network and sends requests directly over TCP.
 
+## What's new in v2.0.0
+
+- **Node.js 24 or later is required.** If you're on an older runtime, stay on `cote@1` until you upgrade.
+- **Redis discovery now uses ioredis 6** through `@dashersw/node-discover` 1.1.0. Redis remains optional.
+
+**Two lines of JavaScript. One complete microservice.**
+
+The [simple request API](#simple-request-api) we introduced in 1.3.0 is
+our favorite way to build services with cote. Register a handler with
+`cote.on()` and you're ready to take requests.
+
+Start a second copy and cote balances `sum` requests between the two.
+Now add an `average` handler to the second copy. Only the second copy
+receives `average` requests. Both still handle `sum`.
+You don't change a single line of client code. Magic ✨
+
+Already using `Requester` and `Responder`? Their default routing stays the same.
+
 ## Your first request
 
 Cote 2 requires Node.js 24 or later. Install it with `npm install cote`.
