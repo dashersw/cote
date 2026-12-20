@@ -16,20 +16,24 @@
     "concurrency": 4,
     "workerThreads": false,
     "files": [
-      "test/*.js"
+      "dist/test/*.js"
     ]
   },
   "scripts": {
-    "coverage": "nyc -x=\"**/examples/*\" -x=\"**/*balanced*.js\" -x=\"**/test/*.js\" -x=\"**/lib/*.js\" report",
-    "lint": "eslint src test",
-    "lint-fix": "eslint --fix src test",
-    "test": "NODE_ENV=dev nyc -x=\"**/examples/*\" -x=\"**/*balanced*.js\" -x=\"**/test/*.js\" -x=\"**/lib/*.js\" ava --timeout=60000"
+    "build": "tsc && node scripts/package-entries.mts",
+    "prepare": "npm run build",
+    "pretest": "npm run build && tsc -p tsconfig.test.json",
+    "test": "NODE_ENV=dev nyc ava --timeout=60000",
+    "coverage": "nyc report",
+    "lint": "eslint src test lib scripts && tsc --noEmit --ignoreConfig --strict --module nodenext --types node scripts/*.mts",
+    "lint-fix": "eslint --fix src test lib",
+    "test:package": "npm run build && node scripts/check-package.mts"
   },
   "author": {
     "name": "Armagan Amcalar",
     "email": "armagan@amcalar.com"
   },
-  "main": "src/index.js",
+  "main": "dist/compat/src/index.js",
   "license": "MIT",
   "repository": "dashersw/cote",
   "engines": {
@@ -41,22 +45,30 @@
     "charm": "1.0.2",
     "colors": "1.4.0",
     "eventemitter2": "6.4.9",
+    "ioredis": "^6.2.0",
     "lodash": "^4.18.1",
     "portfinder": "1.0.38",
     "socket.io": "^4.8.4"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/async": "^3.2.26",
+    "@types/lodash": "^4.17.28",
+    "@types/node": "^24.19.5",
+    "@types/randomstring": "^1.3.0",
+    "@types/sinon": "^22.0.2",
     "async": "^3.2.6",
     "ava": "^8.6.0",
     "commander": "^15.1.0",
     "eslint": "^10.17.0",
     "humanize-number": "^0.0.2",
     "nyc": "^18.0.0",
+    "prettier": "^3.10.3",
     "randomstring": "^1.3.4",
     "sinon": "^22.1.0",
     "socket.io-client": "^4.8.4",
-    "@eslint/js": "^10.0.1",
-    "globals": "^17.15.0"
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0"
   },
   "overrides": {
     "nyc": {
@@ -68,5 +80,43 @@
     "@mapbox/node-pre-gyp": {
       "tar": "^8.1.10"
     }
+  },
+  "types": "dist/compat/src/index.d.ts",
+  "files": [
+    "dist/src/**/*.js",
+    "dist/src/**/*.d.ts",
+    "dist/lib/log-suppress.js",
+    "src/monitoring-tool/frontend",
+    "docs",
+    "CHANGELOG.md",
+    "dist/src/monitoring-tool/frontend",
+    "dist/lib/log-suppress.d.ts",
+    "dist/compat"
+  ],
+  "nyc": {
+    "include": [
+      "dist/src/**/*.js"
+    ],
+    "excludeAfterRemap": false
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/compat/src/index.d.ts",
+      "default": "./dist/compat/src/index.js"
+    },
+    "./src": "./dist/compat/src/index.js",
+    "./src/monitoring-tool": "./dist/compat/src/monitoring-tool/index.js",
+    "./src/monitoring-tool/frontend/*": "./src/monitoring-tool/frontend/*",
+    "./src/transport": "./dist/src/transport.js",
+    "./src/transport.js": "./dist/src/transport.js",
+    "./src/types": "./dist/src/types.js",
+    "./src/types.js": "./dist/src/types.js",
+    "./src/contracts": "./dist/src/contracts.js",
+    "./src/contracts.js": "./dist/src/contracts.js",
+    "./src/*.js": "./dist/compat/src/*.js",
+    "./src/*": "./dist/compat/src/*.js",
+    "./lib/log-suppress": "./dist/compat/lib/log-suppress.js",
+    "./lib/log-suppress.js": "./dist/compat/lib/log-suppress.js",
+    "./*": "./*"
   }
 }

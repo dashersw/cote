@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "declaration": false, "sourceMap": true },
+  "include": ["src/**/*.ts", "test/**/*.ts", "lib/**/*.ts"]
+}

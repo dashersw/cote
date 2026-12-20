@@ -75,6 +75,27 @@ from its registered listeners.
 Use [`cote.create()`](#simple-request-api) for independent instances, or see
 [how routing works](docs/requests.md) for a complete example.
 
+### TypeScript
+
+Share one interface between a service and its clients. Your editor can suggest
+the request names, check each payload and infer the response.
+
+```ts
+import cote from 'cote'
+
+interface MathService {
+  sum: (data: { a: number; b: number }) => number
+}
+
+const math = cote.create<MathService>()
+math.on('sum', async ({ a, b }) => a + b)
+math.send('sum', { a: 2, b: 3 }).then(total => console.log(total.toFixed(2)))
+```
+
+Types are included. See the [TypeScript guide](docs/typescript.md) for
+CommonJS imports, separate client and service examples, and typed Socket.IO
+events.
+
 Join us on
 [![cote Slack](http://slack.cotejs.org/badge.svg)](http://slack.cotejs.org)
 for anything related to cote.
@@ -114,6 +135,7 @@ via Docker and can scale to multiple machines.
 
 ## Table of Contents
 1. [Your first request](#your-first-request)
+    1. [TypeScript](#typescript)
 1. [Motivation](#motivation)
 1. [Getting started](#getting-started)
     1. [Introduction to cote](#introduction-to-cote)
@@ -1444,7 +1466,7 @@ starts with `COTE_DISCOVERY_REDIS` to proper configuration for the
 [ioredis](https://github.com/redis/ioredis) library. For example,
 `COTE_DISCOVERY_REDIS_URL=redis` becomes `{ url: 'redis' }` and
 `COTE_DISCOVERY_REDIS_HOST=redis COTE_DISCOVERY_REDIS_PORT=6379` becomes
-`{ host: 'redis', port: '6379' }`.
+`{ host: 'redis', port: 6379 }`.
 
 | Variable name               | Description |
 | --------------------------: | :---------- |

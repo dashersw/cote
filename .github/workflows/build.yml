@@ -22,6 +22,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      - run: npm run test:package
       # Test files bind real sockets and share a port range.
       - run: npm test -- --concurrency=1
       - name: Generate LCOV report

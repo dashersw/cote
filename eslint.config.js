@@ -1,15 +1,15 @@
-const js = require('@eslint/js')
-const globals = require('globals')
-
+const ts = require('typescript-eslint')
 module.exports = [
-  js.configs.recommended,
   {
-    languageOptions: { sourceType: 'commonjs', globals: globals.node },
+    files: ['**/*.{ts,cts,mts}'],
+    languageOptions: { parser: ts.parser },
+    plugins: { '@typescript-eslint': ts.plugin },
     rules: {
-      'no-unused-vars': [
-        'error',
-        { args: 'none', varsIgnorePattern: '^colors$' },
-      ],
+      ...require('@eslint/js').configs.recommended.rules,
+      'no-undef': 'off',
+      'no-redeclare': 'off',
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': ['error', { args: 'none' }],
     },
   },
 ]
