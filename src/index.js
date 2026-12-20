@@ -34,6 +34,7 @@ const cote = (options = {}) => {
   return cote
 }
 
+cote.drain = require('./drain').drain
 cote.Requester = Requester
 cote.Responder = Responder
 cote.Publisher = Publisher

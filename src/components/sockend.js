@@ -15,6 +15,7 @@ module.exports = class Sockend extends Configurable(Component) {
     const namespaces = {}
 
     this.discovery.on('added', obj => {
+      if (this.draining || this.closed) return
       if (obj.advertisement.axon_type != 'rep') return
       if (obj.advertisement.key != this.advertisement.key) return
       if (!Array.isArray(obj.advertisement.respondsTo)) return
@@ -51,6 +52,10 @@ module.exports = class Sockend extends Configurable(Component) {
               data = {}
             }
 
+            if (this.draining || this.closed) {
+              if (cb) cb({ code: 'COTE_DRAINING' })
+              return
+            }
             data.type = topic
 
             this.requesterTransformators.forEach(transFn =>
@@ -74,6 +79,7 @@ module.exports = class Sockend extends Configurable(Component) {
     const publisherNamespaces = {}
 
     this.discovery.on('added', obj => {
+      if (this.draining || this.closed) return
       if (obj.advertisement.axon_type != 'pub-emitter') return
       if (obj.advertisement.key != this.advertisement.key) return
 

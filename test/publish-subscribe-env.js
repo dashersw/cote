@@ -8,6 +8,16 @@ const { Publisher, Subscriber } = require('../')({ environment })
 
 LogSuppress.init(console)
 
+// A client-side connect can fire before the publisher accepts both peers.
+function publishWhenReady(publisher, args) {
+  const socket = publisher.sock.sock
+  socket.on('connect', function ready() {
+    if (socket.socks.length < 2) return
+    socket.removeListener('connect', ready)
+    publisher.publish('test', { args })
+  })
+}
+
 test('Supports environment', t => {
   t.is(Publisher.environment, `${environment}:`)
   t.is(Subscriber.environment, `${environment}:`)
@@ -20,11 +30,7 @@ test.cb('Supports simple pub&sub with env', t => {
   const subscriber = new Subscriber({ name: `${t.title}: subscriber` })
   const subscriber2 = new Subscriber({ name: `${t.title}: subscriber2` })
 
-  async.each(
-    [subscriber, subscriber2],
-    (s, done) => s.sock.sock.on('connect', () => setTimeout(done, 100)),
-    _ => publisher.publish('test', { args: [1, 2, 3] })
-  )
+  publishWhenReady(publisher, [1, 2, 3])
 
   const tester = (done, req) => {
     t.deepEqual(req.args, [1, 2, 3])
@@ -56,11 +62,7 @@ test.cb('Supports keys with env', t => {
     key,
   })
 
-  async.each(
-    [subscriber, subscriber2],
-    (s, done) => s.sock.sock.on('connect', () => setTimeout(done, 100)),
-    _ => publisher.publish('test', { args: [1, 2, 4] })
-  )
+  publishWhenReady(publisher, [1, 2, 4])
 
   const tester = (done, req) => {
     t.deepEqual(req.args, [1, 2, 4])
@@ -97,11 +99,7 @@ test.cb('Supports namespaces with env', t => {
     namespace,
   })
 
-  async.each(
-    [subscriber, subscriber2],
-    (s, done) => s.sock.sock.on('connect', () => setTimeout(done, 100)),
-    _ => publisher.publish('test', { args: [1, 2, 5] })
-  )
+  publishWhenReady(publisher, [1, 2, 5])
 
   const tester = (done, req) => {
     t.deepEqual(req.args, [1, 2, 5])
@@ -142,11 +140,7 @@ test.cb('Supports keys & namespaces with env', t => {
     namespace,
   })
 
-  async.each(
-    [subscriber, subscriber2],
-    (s, done) => s.sock.sock.on('connect', () => setTimeout(done, 100)),
-    _ => publisher.publish('test', { args: [1, 2, 6] })
-  )
+  publishWhenReady(publisher, [1, 2, 6])
 
   const tester = (done, req) => {
     t.deepEqual(req.args, [1, 2, 6])

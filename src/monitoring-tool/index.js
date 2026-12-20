@@ -37,11 +37,13 @@ module.exports = function (port) {
   const rawLinks = {}
 
   const onPort = (err, port) => {
+    if (monitor.closed || monitor.draining) return
+    if (err) throw err
     server.listen(port)
-    server.on('error', err => {
+    server.once('error', err => {
       if (err.code != 'EADDRINUSE') throw err
 
-      portfinder.getPort({ port }, onPort)
+      portfinder.getPort({ port: port + 1 }, onPort)
     })
   }
 
@@ -76,7 +78,12 @@ module.exports = function (port) {
     })
   })
 
-  setInterval(function () {
+  monitor.cleanup = () => {
+    clearInterval(interval)
+    io.close()
+  }
+
+  const interval = setInterval(function () {
     graph.nodes = []
 
     const hosts = getHosts(monitor.discovery.nodes)

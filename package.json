@@ -12,6 +12,9 @@
     "fault-tolerant"
   ],
   "description": "A Node.js library for building zero-configuration microservices.",
+  "ava": {
+    "concurrency": 4
+  },
   "scripts": {
     "coverage": "nyc -x=\"**/examples/*\" -x=\"**/*balanced*.js\" -x=\"**/test/*.js\" -x=\"**/lib/*.js\" report",
     "lint": "eslint src test",

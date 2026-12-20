@@ -19,7 +19,16 @@ class Discovery extends Discover {
   constructor(advertisement, options) {
     options = { ...defaultOptions, ...Discovery.defaults, ...options }
 
-    super(options)
+    // stop() is otherwise a no-op until the discovery transport has bound.
+    let stopped = false
+    super(options, () => {
+      if (stopped) this.stop()
+    })
+    const stop = this.stop
+    this.stop = () => {
+      stopped = true
+      return stop()
+    }
 
     this.advertisement = { type: 'service', ...advertisement }
 

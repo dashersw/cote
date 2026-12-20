@@ -2,7 +2,8 @@ const Configurable = require('./configurable')
 const Monitorable = require('./monitorable')
 const Component = require('./component')
 const axon = require('@dashersw/axon')
-const debug = require('debug')('axon:req')
+const protocol = require('./drain-protocol')
+const { timeoutError } = require('../drain')
 
 const SUBSET_IDENTIFIER = '__subset'
 
@@ -14,107 +15,135 @@ module.exports = class Requester extends Monitorable(Configurable(Component)) {
     this.sock.set('retry timeout', 0)
     this.timeout = advertisement.timeout || process.env.COTE_REQUEST_TIMEOUT
 
-    this.sock.send = this.socketSend.bind(this)
+    protocol.listen(this.sock)
+    this.queued = new Map()
+    this.sock.on('socket close', peer => {
+      for (const callback of Object.values(this.sock.callbacks)) {
+        if (callback.sock === peer) callback(new Error('lost connection'))
+      }
+    })
     this.startDiscovery()
   }
 
-  filterSubsetInSocks(subset, socks) {
-    // Find correct nodes
-    const possibleNodes = Object.values(this.discovery.nodes).filter(node => {
-      return node.advertisement.subset == subset
-    })
-
-    // Find corresponding sockets
-    const possibleSocks = possibleNodes
-      .map(node => {
-        return socks.find(sock => {
-          return (
-            sock.remoteAddress == node.address &&
-            sock.remotePort == node.advertisement.port
-          )
-        })
-      })
-      .filter(sock => sock)
-
-    return possibleSocks
+  selectSocket(peers) {
+    return peers[this.sock.n++ % peers.length]
   }
 
-  // This function overwrites the axon socket's send() function.
-  // The socketSend() function's `this` is bound to this class in
-  // order to have access to the advertisement of other nodes.
-  // That advertisement contains each node's `subset` properties, which are needed
-  // to find specific subset Responders and their corresponding socks.
-  socketSend(...args) {
-    // (1) Original logic from https://github.com/dashersw/axon/blob/master/lib/sockets/req.js#L94
-    const { socks } = this.sock
-    // Enqueue if no socks connected yet
-    if (!socks || !socks.length) {
-      debug('no connected peers')
-      return this.sock.enqueue(args)
+  // Retries keep the original deadline, subset and pending count.
+  dispatch(args, callback) {
+    try {
+      return this.sendToPeer(args, callback)
+    } catch (error) {
+      callback(error)
     }
-    // (1) end
-
-    // The following part chooses either a subset or all connected socks depending on the
-    // existence of the SUBSET_IDENTIFIER
-    const data = args[0]
-    const subset = data[SUBSET_IDENTIFIER]
-
-    const possibleSocks = subset
-      ? this.filterSubsetInSocks(subset, socks)
-      : socks
-    // Enqueue if the correct nodes did not connect yet/does not exist
-    if (!possibleSocks.length) return this.sock.enqueue(args)
-
-    // Balance between available
-    const sock = possibleSocks[this.sock.n++ % possibleSocks.length]
-
-    // Save callback. In this context it will always have a context as it is called by sendOverSocket()
-    // (2) Original logic from https://github.com/dashersw/axon/blob/master/lib/sockets/req.js#L88
-    const fn = args.pop()
-    fn.id = this.sock.id()
-    this.sock.callbacks[fn.id] = fn
-    args.push(fn.id)
-    // (2) end
-
-    // Remove possible subset identifier from message
-    delete args[0][SUBSET_IDENTIFIER]
-
-    // Send over sock
-    // (3) Original logic from https://github.com/dashersw/axon/blob/master/lib/sockets/req.js#L94
-    sock.write(this.sock.pack(args))
-    // (3) end
   }
+
+  sendToPeer(args, callback) {
+    const subset = args[0][SUBSET_IDENTIFIER]
+    const peers = this.sock.socks.filter(
+      peer =>
+        peer.id &&
+        peer.writable &&
+        !peer.drainId &&
+        (!subset || peer.subset == subset)
+    )
+    if (!peers.length) {
+      this.queued.set(callback, args)
+      return
+    }
+
+    const peer = this.selectSocket(peers)
+    const id = this.sock.id()
+    let data = args[0]
+    if (subset !== undefined) {
+      data = { ...data }
+      delete data[SUBSET_IDENTIFIER]
+    }
+    const packet = this.sock.pack([data, ...args.slice(1), id])
+    const record = this.trackResponse(peer)
+    const reply = (...result) => {
+      if (
+        peer.drainId &&
+        result[0] &&
+        result[0].__coteRejected === peer.drainId
+      ) {
+        this.dispatch(args, callback)
+        return
+      }
+      if (record) record(result)
+      callback(...result)
+    }
+    callback.id = id
+    reply.sock = peer
+    this.sock.callbacks[id] = reply
+    peer.write(packet)
+    return peer.uuid
+  }
+
+  trackResponse() {}
 
   onAdded(obj) {
     super.onAdded(obj)
 
     const address = this.constructor.useHostNames ? obj.hostName : obj.address
 
-    const alreadyConnected = this.sock.socks.some(
-      s =>
-        (this.constructor.useHostNames
-          ? s._host == obj.hostName
-          : s.remoteAddress == address) &&
-        s.remotePort == obj.advertisement.port
-    )
+    if (this.sock.socks.some(peer => peer.id === obj.id)) return
 
-    if (alreadyConnected) return
-
-    this.sock.connect(obj.advertisement.port, address)
+    // A replacement may reuse an address while its predecessor still has
+    // in-flight calls. Keep the discovery identity on the connection itself.
+    this.sock.connect(obj.advertisement.port, address, peer => {
+      if (this.closed) return peer.destroy()
+      peer.id = obj.id
+      peer.subset = obj.advertisement.subset
+      for (const [callback, args] of [...this.queued]) {
+        const subset = args[0][SUBSET_IDENTIFIER]
+        if (subset && subset != peer.subset) continue
+        this.queued.delete(callback)
+        this.dispatch(args, callback)
+      }
+    })
   }
 
   send(...args) {
-    const hasCallback = typeof args[args.length - 1] == 'function'
-    const timeout = args[0].__timeout || this.timeout
-
-    if (hasCallback) return sendOverSocket(this.sock, timeout, ...args)
-
+    if (typeof args[args.length - 1] === 'function') {
+      const callback = args.pop()
+      return this.request(args, callback)
+    }
     return new Promise((resolve, reject) => {
-      sendOverSocket(this.sock, timeout, ...args, (err, res) => {
-        if (err) return reject(err)
-        resolve(res)
-      })
+      this.request(args, (err, res) => (err ? reject(err) : resolve(res)))
     })
+  }
+
+  request(args, callback) {
+    if (this.draining || this.closed) {
+      const error = new Error('Requester is draining or closed.')
+      error.code = 'COTE_DRAINING'
+      process.nextTick(callback, error)
+      return
+    }
+
+    const timeout = args[0].__timeout || this.timeout
+    this.pending++
+    let timer
+    const finish = (...result) => {
+      clearTimeout(timer)
+      this.queued.delete(finish)
+      delete this.sock.callbacks[finish.id]
+      this.complete()
+      callback(...result)
+    }
+    if (timeout) {
+      timer = setTimeout(() => {
+        finish(new Error('Request timed out.'))
+      }, timeout)
+    }
+    return this.dispatch(args, finish)
+  }
+
+  abortPending() {
+    for (const callback of this.queued.keys()) callback(timeoutError())
+    for (const callback of Object.values(this.sock.callbacks))
+      callback(timeoutError())
   }
 
   get type() {
@@ -123,28 +152,4 @@ module.exports = class Requester extends Monitorable(Configurable(Component)) {
   get oppo() {
     return 'rep'
   }
-}
-
-function sendOverSocket(sock, timeout, ...args) {
-  if (!timeout) return sock.send(...args)
-
-  const cb = args.pop()
-
-  const timeoutHandle = setTimeout(() => {
-    // Remove the request from the request queue so that it's not sent to responders (#183)
-    const req = sock.queue.findIndex(r => r[r.length - 1] == messageCallback)
-    if (req > -1) sock.queue.splice(req, 1)
-
-    // Remove the request callback
-    delete sock.callbacks[messageCallback.id]
-
-    cb(new Error('Request timed out.'))
-  }, timeout)
-
-  const messageCallback = (...args) => {
-    clearTimeout(timeoutHandle)
-    cb(...args)
-  }
-
-  sock.send(...args, messageCallback)
 }

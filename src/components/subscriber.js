@@ -27,6 +27,7 @@ module.exports = class Subscriber extends Monitorable(Configurable(Component)) {
 
       ;(topic => {
         this.sock.on(topic, (...args) => {
+          if (this.draining || this.closed) return
           if (args.length == 1) {
             args.unshift(topic.substr(9))
           } else {

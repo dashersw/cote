@@ -1,4 +1,3 @@
-const portfinder = require('portfinder')
 const charm = require('charm')()
 const Configurable = require('./configurable')
 const Component = require('./component')
@@ -24,36 +23,14 @@ module.exports = class Monitor extends Configurable(Component) {
 
     this.sock.on('status', status => this.emit('status', status))
 
-    const onPort = (err, port) => {
-      advertisement.port = +port
-
-      this.sock.bind(port)
-      this.sock.sock.server.on('error', err => {
-        if (err.code != 'EADDRINUSE') throw err
-
-        portfinder.getPort(
-          {
-            host: this.discoveryOptions.address,
-            port: this.advertisement.port,
-          },
-          onPort
-        )
-      })
-    }
-
-    portfinder.getPort(
-      {
-        host: this.discoveryOptions.address,
-        port: this.advertisement.port,
-      },
-      onPort
-    )
+    this.bindSocket()
   }
 
   startDiscovery() {
     super.startDiscovery()
 
-    if (this.discoveryOptions.disableScreen) return
+    if (this.closed || this.draining || this.discoveryOptions.disableScreen)
+      return
 
     const interval = this.discoveryOptions.interval || 5000
 
@@ -103,7 +80,7 @@ module.exports = class Monitor extends Configurable(Component) {
 
       charm.position(0, 1)
 
-      setTimeout(draw, interval)
+      this.drawTimer = setTimeout(draw, interval)
     }
 
     draw()

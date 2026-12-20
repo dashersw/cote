@@ -2,13 +2,25 @@ const test = require('ava')
 const LogSuppress = require('../lib/log-suppress')
 const r = require('randomstring')
 const io = require('socket.io')
-const portfinder = require('portfinder')
+const http = require('http')
 const ioClient = require('socket.io-client')
 
 const environment = r.generate()
 const { Responder, Sockend, Publisher } = require('../')({ environment })
 
 LogSuppress.init(console)
+
+function withServer(ready) {
+  const listener = http.createServer()
+  const server = io(listener)
+  listener.listen(0, '127.0.0.1', () => ready(server, listener.address().port))
+}
+
+// The cote connection can be ready before the Socket.IO handshake.
+function whenConnected(socket, ready) {
+  if (socket.socks.length) return ready()
+  socket.once('connect', ready)
+}
 
 test('Supports environment', t => {
   t.is(Sockend.environment, `${environment}:`)
@@ -25,14 +37,13 @@ test.cb('Sockend simple req&res', t => {
   responder.on('test', (req, cb) => cb(req.args))
   responder.on('test 2', (req, cb) => cb([1, 2, 3]))
 
-  portfinder.getPort({ host: '127.0.0.1', port: 6000 }, (err, port) => {
-    const server = io(port)
+  withServer((server, port) => {
     new Sockend(server, { name: 'simple sockend' })
 
-    const client = ioClient.connect(`http://0.0.0.0:${port}`)
+    const client = ioClient.connect(`http://127.0.0.1:${port}`)
 
     server.on('connection', sock => {
-      responder.sock.on('connect', () => {
+      whenConnected(responder.sock, () => {
         client.emit('test', { args: [4, 5, 6] }, res => {
           t.deepEqual(res, [4, 5, 6])
           client.emit('test 2', res => {
@@ -65,8 +76,7 @@ test.cb(`Sockend wrong respondsTo configuration`, t => {
   responder1.on('test', (req, cb) => cb(req.args))
   responder2.on('test', (req, cb) => cb(req.args))
 
-  portfinder.getPort({ host: '127.0.0.1', port: 28000 }, (err, port) => {
-    const server = io(port)
+  withServer((server, port) => {
     const sockend = new Sockend(server, {
       name: 'sockend for wrong respondsTo configuration',
       key,
@@ -101,11 +111,10 @@ test.cb('Sockend simple pub&sub', t => {
     broadcasts: ['published message'],
   })
 
-  portfinder.getPort({ host: '127.0.0.1', port: 5000 }, (err, port) => {
-    const server = io(port)
+  withServer((server, port) => {
     new Sockend(server, { name: 'pub&sub sockend', key })
 
-    const client = ioClient.connect(`http://0.0.0.0:${port}`)
+    const client = ioClient.connect(`http://127.0.0.1:${port}`)
 
     client.on('published message', msg => {
       t.deepEqual(msg, { content: 'simple content' })
@@ -113,7 +122,7 @@ test.cb('Sockend simple pub&sub', t => {
     })
 
     server.on('connection', sock => {
-      publisher.sock.sock.on('connect', sdf => {
+      whenConnected(publisher.sock.sock, () => {
         publisher.publish('published message', { content: 'simple content' })
       })
     })
@@ -130,11 +139,10 @@ test.cb('Sockend pub&sub with __rooms', t => {
     broadcasts: ['published message'],
   })
 
-  portfinder.getPort({ host: '127.0.0.1', port: 1000 }, (err, port) => {
-    const server = io(port)
+  withServer((server, port) => {
     new Sockend(server, { name: 'pub&sub sockend', key })
 
-    const client = ioClient.connect(`http://0.0.0.0:${port}`)
+    const client = ioClient.connect(`http://127.0.0.1:${port}`)
 
     client.on('published message', msg => {
       t.deepEqual(msg, { content: 'simple content' })
@@ -143,7 +151,7 @@ test.cb('Sockend pub&sub with __rooms', t => {
 
     server.on('connection', sock => {
       sock.join('room1')
-      publisher.sock.sock.on('connect', sdf => {
+      whenConnected(publisher.sock.sock, () => {
         publisher.publish('published message', {
           content: 'simple content',
           __rooms: ['room1'],
@@ -163,11 +171,10 @@ test.cb('Sockend pub&sub with __room', t => {
     broadcasts: ['published message'],
   })
 
-  portfinder.getPort({ host: '127.0.0.1', port: 2000 }, (err, port) => {
-    const server = io(port)
+  withServer((server, port) => {
     new Sockend(server, { name: 'pub&sub sockend', key })
 
-    const client = ioClient.connect(`http://0.0.0.0:${port}`)
+    const client = ioClient.connect(`http://127.0.0.1:${port}`)
 
     client.on('published message', msg => {
       t.deepEqual(msg, { content: 'simple content' })
@@ -176,7 +183,7 @@ test.cb('Sockend pub&sub with __room', t => {
 
     server.on('connection', sock => {
       sock.join('room1')
-      publisher.sock.sock.on('connect', sdf => {
+      whenConnected(publisher.sock.sock, () => {
         publisher.publish('published message', {
           content: 'simple content',
           __room: 'room1',
@@ -192,8 +199,7 @@ test.cb(`Sockend ns req&res / pub&sub`, t => {
   const namespace = r.generate()
   const key = r.generate()
 
-  portfinder.getPort({ host: '127.0.0.1', port: 3000 }, (err, port) => {
-    const server = io(port)
+  withServer((server, port) => {
     new Sockend(server, { name: 'ns sockend', key })
     const responder = new Responder({
       name: `${t.title}: ns responder`,
@@ -226,8 +232,8 @@ test.cb(`Sockend ns req&res / pub&sub`, t => {
     responder.on('ns test', (req, cb) => cb(req.args))
     responder2.on('ns test', (req, cb) => cb(req.args))
 
-    responder.sock.on('connect', () => {
-      const client = ioClient.connect(`http://0.0.0.0:${port}/${namespace}`)
+    whenConnected(responder.sock, () => {
+      const client = ioClient.connect(`http://127.0.0.1:${port}/${namespace}`)
       client.on('published message', msg => {
         t.deepEqual(msg, { content: 'ns content' })
 
@@ -237,13 +243,9 @@ test.cb(`Sockend ns req&res / pub&sub`, t => {
       server.of(namespace).on('connection', sock => {
         client.emit('ns test', { args: [7, 8, 9] }, res => {
           t.deepEqual(res, [7, 8, 9])
-          if (publisher.sock.sock.socks.length > 0) {
+          whenConnected(publisher.sock.sock, () => {
             publisher.publish('published message', { content: 'ns content' })
-          } else {
-            publisher.sock.sock.on('connect', () => {
-              publisher.publish('published message', { content: 'ns content' })
-            })
-          }
+          })
         })
       })
     })
@@ -256,8 +258,7 @@ test.cb(`Sockend ns late bound req&res`, t => {
   const namespace = r.generate()
   const key = r.generate()
 
-  portfinder.getPort({ host: '127.0.0.1', port: 4000 }, (err, port) => {
-    const server = io(port)
+  withServer((server, port) => {
     server.of(`/${namespace}`, socket => {
       const responder = new Responder({
         name: `${t.title}: ns responder`,
@@ -273,7 +274,7 @@ test.cb(`Sockend ns late bound req&res`, t => {
     })
 
     new Sockend(server, { name: 'ns sockend', key })
-    const client = ioClient(`http://0.0.0.0:${port}/${namespace}`)
+    const client = ioClient(`http://127.0.0.1:${port}/${namespace}`)
   })
 })
 
@@ -293,8 +294,7 @@ test.cb('Sockend applies requesterTransformators', t => {
     cb(req.transformed)
   })
 
-  portfinder.getPort({ host: '127.0.0.1', port: 6000 }, (err, port) => {
-    const server = io(port)
+  withServer((server, port) => {
     const sockend = new Sockend(server, { name: 'transformator sockend', key })
 
     // Add a transformation function
@@ -302,10 +302,10 @@ test.cb('Sockend applies requesterTransformators', t => {
       data.transformed = `Transformed: ${data.original}`
     })
 
-    const client = ioClient.connect(`http://0.0.0.0:${port}`)
+    const client = ioClient.connect(`http://127.0.0.1:${port}`)
 
     server.on('connection', () => {
-      responder.sock.on('connect', () => {
+      whenConnected(responder.sock, () => {
         client.emit('test', { original: 'Hello World' }, res => {
           t.is(res, 'Transformed: Hello World')
           t.end()

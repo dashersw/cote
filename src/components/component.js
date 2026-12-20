@@ -1,4 +1,6 @@
 const EventEmitter = require('eventemitter2').EventEmitter2
+const portfinder = require('portfinder')
+const lifecycle = require('../drain')
 const Discovery = require('./discovery')
 
 module.exports = class Component extends EventEmitter {
@@ -10,6 +12,8 @@ module.exports = class Component extends EventEmitter {
       maxListeners: 2000, // the max number of listeners that can be assigned to an event, defaults to 10.
     })
 
+    lifecycle.register(this)
+    this.pending = 0
     advertisement.key =
       this.constructor.environment + '$$' + (advertisement.key || '')
 
@@ -20,7 +24,24 @@ module.exports = class Component extends EventEmitter {
     this.discoveryOptions.address = this.discoveryOptions.address || '0.0.0.0'
   }
 
+  bindSocket(port = this.advertisement.port) {
+    const host = this.discoveryOptions.address
+    portfinder.getPort({ host, port }, (err, available) => {
+      if (this.closed || this.draining) return
+      if (err) throw err
+      this.advertisement.port = +available
+      this.sock.bind(available)
+      const socket = this.sock.sock || this.sock
+      socket.server.on('error', error => {
+        if (error.code !== 'EADDRINUSE') throw error
+        // Another process may bind after portfinder releases the probe.
+        this.bindSocket(+available + 1)
+      })
+    })
+  }
+
   startDiscovery() {
+    if (this.closed || this.draining) return
     this.discovery = new Discovery(this.advertisement, this.discoveryOptions)
 
     this.discovery.on('added', obj => {
@@ -51,7 +72,34 @@ module.exports = class Component extends EventEmitter {
 
   onRemoved() {}
 
+  beginDrain() {
+    this.draining = true
+    if (this.type !== 'req' && this.discovery) this.discovery.stop()
+  }
+
+  whenIdle() {
+    if (!this.pending) return Promise.resolve()
+    return new Promise(resolve => {
+      this.resolveIdle = resolve
+    })
+  }
+
+  complete() {
+    if (--this.pending === 0 && this.resolveIdle) {
+      this.resolveIdle()
+      this.resolveIdle = null
+    }
+  }
+
   close() {
+    if (this.closed) return
+    this.closed = true
+    lifecycle.components.delete(this)
+    if (this.resolveIdle) this.resolveIdle()
+    clearInterval(this.monitorInterval)
+    clearTimeout(this.drawTimer)
+    if (this.monitorStatusPublisher) this.monitorStatusPublisher.close()
+    if (this.cleanup) this.cleanup()
     this.sock && this.sock.close()
     this.discovery && this.discovery.stop()
   }

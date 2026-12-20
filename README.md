@@ -99,6 +99,7 @@ via Docker and can scale to multiple machines.
     1. [Sockend](#sockend)
     1. [Monitor](#monitor)
     1. [Monitoring Tool](#monitoring-tool)
+    1. [Graceful shutdown](#graceful-shutdown)
 1. [Advanced Usage](#advanced-usage)
     1. [Environments](#environments)
     1. [Keys](#keys)
@@ -969,6 +970,65 @@ cote also has an infant of a monitoring tool that displays the cote ecosystem
 running in your environment in a nice graph. Run `examples/monitoring-tool.js`
 and navigate to `http://localhost:5555` in your browser to see your cote network
 graph in action.
+
+### Graceful shutdown
+
+Call `await cote.drain()` once when a process is about to stop. It coordinates
+all components created by the same copy of cote, across keys, namespaces and
+environments. Use `component.close()` for an immediate stop of one component.
+
+```js
+const cote = require('cote')()
+
+// Create your responders and outgoing requesters before shutdown.
+process.once('SIGTERM', async () => {
+  try {
+    await cote.drain({ timeout: 10000 })
+  } catch (error) {
+    console.error('Shutdown failed', error)
+    process.exitCode = 1
+  }
+})
+```
+
+For example, suppose worker A and worker B both handle orders. When A starts
+draining, it stops advertising and accepting new work immediately. A finishes
+orders it already accepted and can still use its existing requester to call
+the inventory service. New orders go to B.
+
+1. All local responders stop accepting requests together. A callback handler
+   finishes when it replies. An async handler finishes when its returned
+   Promise settles and cote writes the reply. Always reply or return a Promise.
+2. Once those handlers finish, local requesters stop accepting new calls.
+   Calls to `send()` then reject or invoke the callback with an error whose
+   `code` is `COTE_DRAINING`. Already queued and in-flight calls can finish.
+3. cote closes its components. Concurrent calls to `drain()` share the first
+   call's Promise and deadline. Creating a component during shutdown throws.
+
+The default timeout is **10,000 ms** for the entire operation. If the deadline
+expires, cote closes its connections and rejects both `drain()` and outstanding
+local requests with `COTE_DRAIN_TIMEOUT`. This cannot cancel application code
+or roll back side effects. Set the deadline below your process manager's
+termination grace period.
+
+#### Routing during a rolling restart
+
+Requesters exclude draining connections from round-robin, pending-based and
+time-based balancing. A request already on the wire may arrive after shutdown
+starts. The responder rejects it before calling the handler, and the requester
+tries another eligible peer with the same subset and remaining timeout. If
+none is available, the request waits in the normal queue. Configure a
+[request timeout](#timeout) to bound that wait on remote clients.
+
+A lost connection alone does not trigger a retry because the handler may
+already have run. Upgrade requesters before draining responders during a
+rolling upgrade. Older requesters cannot acknowledge the drain notification
+or reroute rejected calls and can keep shutdown waiting until the deadline.
+
+Stop external traffic producers such as HTTP servers and job timers before
+draining. Subscribers stop dispatching new events, but cote cannot track
+background work started by a subscriber or guarantee pub/sub delivery.
+Close application-owned resources separately.
 
 ## Advanced usage
 

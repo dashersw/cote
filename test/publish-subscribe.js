@@ -243,6 +243,7 @@ test.cb('Publisher reruns portfinder on EADDRINUSE error', t => {
     t.false(portfinder.getPort.calledOnce)
     publisher.sock.sock.server.emit('error', { code: 'EADDRINUSE' })
     t.true(portfinder.getPort.calledOnce)
+    t.is(portfinder.getPort.firstCall.args[0].port, publisher.advertisement.port + 1)
 
     portfinder.getPort.restore()
     t.pass()
