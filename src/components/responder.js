@@ -12,6 +12,8 @@ module.exports = class Responder extends Configurable(Component) {
 
     this.sock = new axon.types[this.type]()
     this.acks = new Map()
+    this.routeByType = advertisement.routeByType === true
+    this.updateMessages()
     this.sock.on('connect', peer => {
       if (this.draining) protocol.notify(this, peer)
     })
@@ -30,7 +32,15 @@ module.exports = class Responder extends Configurable(Component) {
         return
       }
 
+      const routeId = this.routeByType && req.__coteRoute
+      if (routeId) delete req.__coteRoute
       if (!this.listeners(req.type).length) {
+        // A handler can disappear between a heartbeat and dispatch. Only
+        // reject before execution, and correlate the rejection to this call.
+        if (routeId) {
+          cb({ __coteMiss: routeId, messages: this.advertisement.messages })
+          return
+        }
         if (!this.discoveryOptions.logUnknownEvents) return
         this.discovery.log([
           this.advertisement.name,
@@ -64,17 +74,58 @@ module.exports = class Responder extends Configurable(Component) {
     for (const peer of this.sock.socks) protocol.notify(this, peer)
   }
 
+  updateMessages() {
+    if (!this.routeByType) return
+    const names = this.eventNames().filter(name => !name.startsWith('cote:'))
+    const messages = [...new Set(names)]
+    this.advertisement.messages = messages
+    if (this.discovery && !this.draining && !this.closed) {
+      this.discovery.advertisement.messages = messages
+      this.discovery.hello()
+    }
+  }
+
   on(type, listener) {
-    super.on(type, (...args) => {
+    if (this.routeByType) return super.on(type, listener)
+    super.on(type, this.wrapHandler(listener))
+  }
+
+  wrapHandler(listener) {
+    return (...args) => {
       const rv = listener(...args)
-
       if (this.event.startsWith('cote:')) return
-
-      if (rv && typeof rv.then == 'function') {
+      if (rv && typeof rv.then === 'function') {
         const cb = args.pop()
         rv.then(val => cb(null, val)).catch(cb)
       }
-    })
+    }
+  }
+
+  // EventEmitter2 funnels on, once, many and prependListener through _on.
+  _on(type, listener, prepend, options) {
+    if (!this.routeByType) return super._on(type, listener, prepend, options)
+    const wrapped = this.wrapHandler(listener)
+    wrapped.listener = listener
+    wrapped._origin = listener._origin || listener
+    const result = super._on(type, wrapped, prepend, options)
+    this.updateMessages()
+    return result
+  }
+
+  off(type, listener) {
+    super.off(type, listener)
+    this.updateMessages()
+    return this
+  }
+
+  removeListener(type, listener) {
+    return this.off(type, listener)
+  }
+
+  removeAllListeners(type) {
+    super.removeAllListeners(type)
+    this.updateMessages()
+    return this
   }
 
   get type() {

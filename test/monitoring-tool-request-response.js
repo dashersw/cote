@@ -155,3 +155,22 @@ test.serial.cb('Monitoring tool ignores status updates from unknown ids', t => {
   t.pass()
   t.end()
 })
+
+test.serial.cb('Removing a responder preserves unrelated monitoring links', t => {
+  const { monitor } = new MonitoringTool()
+  monitor.sock.sock.once('bind', () => {
+    const { discovery } = monitor
+    const nodes = ['first', 'second']
+    discovery.nodes.remote = { processId: 'other-process' }
+    monitor.emit('status', { id: 'remote', nodes })
+    discovery.emit('removed', { id: 'unrelated', advertisement: {} })
+    t.deepEqual(nodes, ['first', 'second'])
+    discovery.emit('removed', { id: 'first', advertisement: {} })
+    t.deepEqual(nodes, ['second'])
+    discovery.emit('removed', { id: 'second', advertisement: {} })
+    t.deepEqual(nodes, [])
+    delete discovery.nodes.remote
+    monitor.close()
+    t.end()
+  })
+})

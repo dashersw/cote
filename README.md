@@ -33,22 +33,16 @@ Develop your first microservices in under two minutes:
 ----
 in `time-service.js`...
 ```js
-const cote = require('cote');
-const timeService = new cote.Responder({ name: 'Time Service' });
+const cote = require('cote')
 
-timeService.on('time', (req, cb) => {
-    cb(new Date());
-});
+cote.on('time', async () => new Date().toISOString())
 ```
 
 in `client.js`...
 ```js
-const cote = require('cote');
-const client = new cote.Requester({ name: 'Client' });
+const cote = require('cote')
 
-client.send({ type: 'time' }, (time) => {
-    console.log(time);
-});
+cote.send('time').then(console.log)
 ```
 
 You can run these files anyway you like — on a single machine or scaled out to
@@ -92,6 +86,7 @@ via Docker and can scale to multiple machines.
         1. [Creating a publisher](#creating-a-publisher)
         1. [Creating a subscriber](#creating-a-subscriber)
 1. [Components Reference](#components-reference)
+    1. [Simple request API](#simple-request-api)
     1. [Requester](#requester)
     1. [Responder](#responder)
     1. [Publisher](#publisher)
@@ -318,17 +313,9 @@ idea and build your services on it.
 Notice how we didn't have to configure IP addresses, ports, hostnames, or
 anything else.
 
-> Note: By default, every `Requester` will connect to every `Responder` it
-discovers, regardless of the request type. This means, every `Responder` should
-respond to the exact same set of requests, because `Requester`s will
-load-balance requests between all connected `Responder`s regardless of
-their capabilities, i.e, whether or not they can handle a given request.
-
-If you have multiple `Responder`s with varying response handlers, you will
-experience lost requests. In cote, this separation between responsibilities is
-called segmentation, or partitioning. If you wish to segment your requests in
-groups, you can use `key`s. Check out [keys](#keys) for a detailed guide on how
-and when to use segmentation.
+By default, standalone Requesters balance across all matching connections.
+Use the same handlers on each Responder in a group, separate groups with
+[keys](#keys), or enable [routing by request type](#simple-request-api).
 
 ### Tracking changes in the system with a publish-subscribe mechanism
 
@@ -559,11 +546,64 @@ if provided, and ignore other messages. Namespaces are also handy in that they
 let you wire a namespaced socket.io connection to the front-end. In other words,
 the `namespace`s here also serve as socket.io namespaces.
 
+### Simple request API
+
+`cote.on`, `cote.off` and `cote.send` share one default instance per module.
+Importing cote opens no sockets. The first handler creates a Responder and
+the first send creates a Requester. Either side can run in a separate process.
+
+```js
+const cote = require('cote')
+
+async function sum({ a, b }) {
+  return a + b
+}
+
+cote.on('sum', sum)
+cote.send('sum', { a: 2, b: 3 }).then(result => {
+  console.log(result) // 5
+  cote.off('sum', sum)
+})
+```
+
+`send` also accepts a request object such as `{ type: 'sum', a: 2, b: 3 }`.
+It returns a Promise unless you supply a callback as the last argument.
+Handlers can return a Promise or call `reply(error, result)`.
+
+Use `cote.create(options, discoveryOptions)` for independent instances.
+They share the global environment set by `COTE_ENV` or
+`require('cote')({ environment: 'production' })`. Set different keys or
+namespaces to isolate services. A name alone does not isolate traffic.
+
+```js
+const cote = require('cote')
+const scope = { key: 'shop', namespace: 'billing' }
+const payments = cote.create({ ...scope, name: 'payments' })
+const checkout = cote.create({ ...scope, name: 'checkout', timeout: 3000 })
+
+payments.on('charge', async ({ amount }) => ({ charged: amount }))
+checkout.send('charge', { amount: 25 }).then(console.log) // { charged: 25 }
+```
+
+Call `instance.close()` for immediate shutdown of a created instance.
+Use `await cote.drain()` for graceful process shutdown. After drain finishes,
+the next top-level `on` or `send` starts a fresh default instance.
+
+The simple API advertises registered handlers and connects on demand.
+If one service handles A and B and another handles B and C, A goes to the
+first, C to the second, and B alternates between both once connected.
+Handler matching supports `*` for one `::` segment and `**` for zero or more.
+Adding a handler can unblock queued requests. Set `timeout` or a per-request
+`__timeout` in milliseconds to limit the wait.
+
 ### Requester
 
-Requester queues requests until a Responder is available, and once so, it
-delivers the request. Requests will be dispatched to Responders in a
-round-robin way.
+Standalone Requesters keep their existing round-robin behavior across
+request types. To opt into handler routing, set `routeByType: true` on both
+the Requester and each Responder. This leaves Sockend's `respondsTo` unchanged.
+An opted-in Requester falls back to connected responders without handler
+metadata when no advertised handler matches. During a rolling upgrade, use
+separate keys if older peers cannot handle all types.
 
 Example:
 

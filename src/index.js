@@ -1,3 +1,4 @@
+const Actor = require('./components/actor')
 const Discovery = require('./components/discovery')
 const Requester = require('./components/requester')
 const Responder = require('./components/responder')
@@ -35,6 +36,24 @@ const cote = (options = {}) => {
 }
 
 cote.drain = require('./drain').drain
+cote.create = (options, discoveryOptions) => new Actor(options, discoveryOptions)
+
+let instance
+function defaultInstance() {
+  if (!instance || instance.closed) instance = cote.create()
+  return instance
+}
+
+cote.on = (type, handler) => {
+  defaultInstance().on(type, handler)
+  return cote
+}
+cote.off = (type, handler) => {
+  if (instance) instance.off(type, handler)
+  return cote
+}
+cote.send = (...args) => defaultInstance().send(...args)
+
 cote.Requester = Requester
 cote.Responder = Responder
 cote.Publisher = Publisher
