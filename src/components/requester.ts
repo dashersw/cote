@@ -1,15 +1,16 @@
+import { install as installFraming } from './framing'
+import { checkFirstFrame, verify } from './instance'
+import type { DiscoveryOptions, PeerNode } from './discovery'
 import type Discovery from './discovery'
-import Component from './component'
+import Component, { type Advertisement, type Callback } from './component'
 import Configurable from './configurable'
 import Monitorable, { type Monitoring } from './monitorable'
-import type { PeerNode, Callback, Message } from '../types'
 import type { Route, Peer } from '../transport'
-import type { Advertisement, DiscoveryOptions } from '../types'
 import type { RequestSocket } from '../transport'
-import { axon } from '../transport'
+import { axon, connectPeer } from '../transport'
 import protocol from './drain-protocol'
 import lifecycle from '../drain'
-import matcher from './messages'
+import matcher, { type Message } from './messages'
 
 type Completion = Callback & { id?: string }
 type Frames = [Message, ...unknown[]]
@@ -21,6 +22,8 @@ interface Requester extends Monitoring {}
 @Monitorable
 @Configurable
 class Requester extends Component {
+  static readonly strategy: string = 'Round robin'
+
   declare static readonly environment: string
   declare static readonly useHostNames: boolean
   declare static setEnvironment: (environment?: string) => void
@@ -31,6 +34,7 @@ class Requester extends Component {
   declare accepts?: (peer: Peer, type: string) => boolean
   declare routeByType: boolean
   declare lazy?: boolean
+  private retryDial = false
   declare queued: Map<Completion, Frames>
   declare routes: Map<string, Route>
   declare demand: Map<string, number>
@@ -43,10 +47,12 @@ class Requester extends Component {
     super(advertisement, discoveryOptions)
 
     this.sock = new axon.types[this.type]()
+    installFraming(this.sock)
     this.sock.set('retry timeout', 0)
     this.timeout = advertisement.timeout || process.env.COTE_REQUEST_TIMEOUT
 
     protocol.listen(this.sock)
+    checkFirstFrame(this.sock)
     this.queued = new Map()
     this.routeByType = advertisement.routeByType === true
     this.lazy = this.routeByType && advertisement.lazy
@@ -88,17 +94,24 @@ class Requester extends Component {
   sendToPeer(args: Frames, callback: Completion) {
     const subset = args[0][SUBSET_IDENTIFIER]
     const type = args[0].type
-    let peers = this.sock.socks.filter(
-      peer =>
-        peer.id &&
-        peer.writable &&
-        !peer.drainId &&
-        (!subset || peer.subset == subset)
-    )
+    const sockets = this.sock.socks
+    const eligible = (peer: Peer) =>
+      peer.id &&
+      peer.writable &&
+      !peer.drainId &&
+      (!subset || peer.subset == subset)
+    let peers =
+      sockets.length === 1 && eligible(sockets[0])
+        ? sockets
+        : sockets.filter(eligible)
     if (this.routeByType && type) {
       if (this.accepts) peers = peers.filter(peer => this.accepts!(peer, type))
-      const known = peers.filter(peer => peer.matches && peer.matches(type))
-      peers = known.length ? known : peers.filter(peer => !peer.matches)
+      const known = peers.filter(
+        peer => peer.matches && peer.matches(type) && !peer.missed?.has(type)
+      )
+      peers = known.length
+        ? known
+        : peers.filter(peer => !peer.matches && !peer.missed?.has(type))
     }
     if (!peers.length) {
       this.queued.set(callback, args)
@@ -114,7 +127,7 @@ class Requester extends Component {
       delete data[SUBSET_IDENTIFIER]
       if (routed) data.__coteRoute = id
     }
-    const packet = this.sock.pack([data, ...args.slice(1), id])
+    const packet = this.packRequest(data, args, id, peer)
     const record = this.trackResponse(peer)
     const reply = (...result: any[]) => {
       if (
@@ -122,6 +135,7 @@ class Requester extends Component {
         result[0] &&
         result[0].__coteRejected === peer.drainId
       ) {
+        record?.(result, true)
         this.dispatch(args, callback)
         return
       }
@@ -129,7 +143,11 @@ class Requester extends Component {
         // The handler may return before the next heartbeat. Even a repeat
         // of the previous advertisement must then refresh this connection.
         peer.route!.initialized = false
-        peer.matches = matcher(result[0].messages)
+        // A stale full advertisement can still claim the rejected operation.
+        peer.missed ??= new Set()
+        peer.missed.add(type)
+        if (!result[0].partial) peer.matches = matcher(result[0].messages)
+        record?.(result, true)
         this.dispatch(args, callback)
         return
       }
@@ -143,7 +161,15 @@ class Requester extends Component {
     return peer.uuid
   }
 
-  trackResponse(peer: Peer): void | ((result: unknown[]) => void) {}
+  packRequest(data: Message, args: Frames, id: string, peer: Peer) {
+    return this.sock.pack(
+      args.length === 1 ? [data, id] : [data, ...args.slice(1), id]
+    )
+  }
+
+  trackResponse(
+    peer: Peer
+  ): void | ((result: unknown[], rejected?: boolean) => void) {}
 
   onAdded(obj: PeerNode) {
     super.onAdded(obj)
@@ -168,6 +194,7 @@ class Requester extends Component {
     route.matches = matcher(messages)
     const peer = this.sock.socks.find(s => s.id === route.node.id)
     if (peer) {
+      peer.missed = undefined
       peer.matches = route.matches
       this.flushQueue(peer)
     } else {
@@ -176,7 +203,7 @@ class Requester extends Component {
   }
 
   connectRoute(route: Route) {
-    if (route.connecting) return
+    if (route.connecting || this.discovery.isRetired(route.node)) return
     if (
       this.lazy &&
       ![...this.demand.keys()].some(
@@ -185,22 +212,39 @@ class Requester extends Component {
     )
       return
     const obj = route.node
-    if (this.sock.socks.some(peer => peer.id === obj.id)) return
+    if (
+      this.sock.socks.some(peer => peer.id === obj.id || peer.route === route)
+    )
+      return
     const address = (this.constructor as typeof Requester).useHostNames
       ? obj.hostName
       : obj.address
+    this.disconnected.delete(obj)
     route.connecting = true
-    this.sock.connect(obj.advertisement.port!, address, peer => {
-      route.connecting = false
-      if (this.closed) return peer.destroy()
-      peer.id = obj.id
-      peer.subset = obj.advertisement.subset
-      if (this.routeByType) {
-        peer.route = route
-        peer.matches = route.matches
+    connectPeer(
+      this.sock,
+      obj.advertisement.port!,
+      address,
+      () => {
+        this.disconnected.add(obj)
+        this.retryDial = true
+        route.connecting = false
+      },
+      peer => {
+        route.connecting = false
+        if (this.closed || this.discovery.isRetired(obj)) return peer.destroy()
+        peer.once('close', () => {
+          if (!peer.drainId) this.disconnected.add(obj)
+        })
+        if (this.routeByType) peer.route = route
+        verify(this.sock, peer, obj, () => {
+          peer.id = obj.id
+          peer.subset = obj.advertisement.subset
+          if (this.routeByType) peer.matches = route.matches
+          this.flushQueue(peer)
+        })
       }
-      this.flushQueue(peer)
-    })
+    )
   }
 
   flushQueue(peer: Peer) {
@@ -222,11 +266,11 @@ class Requester extends Component {
       return this.request(args, callback)
     }
     return new Promise((resolve, reject) => {
-      this.request(args, (err, res) => (err ? reject(err) : resolve(res)))
+      this.request(args, (err, res) => (err ? reject(err) : resolve(res)), true)
     })
   }
 
-  request(args: Frames, callback: Callback) {
+  request(args: Frames, callback: Callback, _promise = false) {
     if (this.draining || this.closed) {
       const error: NodeJS.ErrnoException = new Error(
         'Requester is draining or closed.'
@@ -237,27 +281,35 @@ class Requester extends Component {
     }
 
     const type = args[0].type
-    if (this.lazy) {
-      const count = this.demand.get(type) || 0
-      this.demand.set(type, count + 1)
-      if (!count) {
-        for (const route of this.routes.values()) this.connectRoute(route)
-      }
-    }
     const timeout = args[0].__timeout || this.timeout
     this.pending++
     let timer: NodeJS.Timeout | undefined
     const finish: Completion = (...result: any[]) => {
-      clearTimeout(timer)
+      if (timer) clearTimeout(timer)
       if (this.lazy) {
         const remaining = this.demand.get(type)! - 1
         if (remaining) this.demand.set(type, remaining)
         else this.demand.delete(type)
       }
-      this.queued.delete(finish)
-      delete this.sock.callbacks[finish.id!]
+      if (this.queued.size) this.queued.delete(finish)
+      if (finish.id && this.sock.callbacks[finish.id])
+        delete this.sock.callbacks[finish.id]
       this.complete()
       callback(...result)
+    }
+    if (this.lazy) {
+      const count = this.demand.get(type) || 0
+      this.demand.set(type, count + 1)
+      // A refused connection can leave earlier calls queued for this type.
+      if (!count || this.retryDial) {
+        this.retryDial = false
+        try {
+          for (const route of this.routes.values()) this.connectRoute(route)
+        } catch (error) {
+          finish(error)
+          return
+        }
+      }
     }
     if (timeout) {
       timer = setTimeout(() => {

@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>cote · Web checkout</title>
+<style>
+  body {
+    background: #121212;
+    color: #eee;
+    font: 16px system-ui;
+    margin: 12vh auto;
+    padding: 24px;
+    max-width: 540px;
+  }
+  header,
+  li {
+    display: flex;
+    justify-content: space-between;
+    border-bottom: 1px solid #383838;
+    padding: 14px 0;
+  }
+  span {
+    color: #c6ed89;
+  }
+  h1 {
+    font-size: 38px;
+    letter-spacing: -1.5px;
+  }
+  button {
+    border: 0;
+    border-radius: 10px;
+    padding: 12px 18px;
+    font: inherit;
+    background: #c6ed89;
+    color: #191919;
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.45;
+  }
+  ul {
+    padding: 0;
+  }
+  p {
+    color: #bbb;
+  }
+</style>
+<header>cote · Storefront<span id="status">Connecting</span></header>
+<h1>Web checkout</h1>
+<p>Send a sample order through Sockend to Inventory and Payments.</p>
+<button id="buy" disabled>Place test order</button>
+<ul id="orders"></ul>
+<h2>Live audit events</h2>
+<ul id="audit"></ul>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const audit = io('/audit')
+  audit.on('connect_error', () => setTimeout(() => audit.connect(), 1500))
+  for (const topic of ['ledger.posted', 'receipt.sent'])
+    audit.on(topic, ({ order }) => {
+      const list = document.querySelector('#audit')
+      const row = document.createElement('li')
+      row.textContent = topic + ' · Order ' + order
+      list.prepend(row)
+      if (list.children.length > 6) list.lastChild.remove()
+    })
+  const socket = io('/store')
+  const buy = document.querySelector('#buy')
+  function statusText(value) {
+    document.querySelector('#status').textContent = value
+  }
+  socket.on('connect', () => {
+    buy.disabled = false
+    statusText('Connected · /store')
+  })
+  socket.on('disconnect', () => {
+    buy.disabled = true
+    statusText('Disconnected')
+  })
+  socket.on('connect_error', () => {
+    statusText('Waiting for gateway')
+    setTimeout(() => socket.connect(), 1500)
+  })
+  buy.onclick = () => {
+    const order = Date.now()
+    const row = document.createElement('li')
+    row.textContent = 'Order ' + order + ' · Awaiting reply…'
+    const orders = document.querySelector('#orders')
+    orders.prepend(row)
+    if (orders.children.length > 12) orders.lastChild.remove()
+    socket
+      .timeout(8000)
+      .emit('checkout', { order, amount: 42 }, (error, ...args) => {
+        const receipt = args.at(-1)
+        row.textContent = 'Order ' + order
+        const result = document.createElement('span')
+        result.textContent = error
+          ? 'Timed out'
+          : receipt?.payment?.approved
+            ? receipt.warehouse + ' · Approved'
+            : 'Failed'
+        row.append(result)
+      })
+  }
+</script>

@@ -1,5 +1,10 @@
 import type Component from './components/component'
 import type Requester from './components/requester'
+
+export interface DrainOptions {
+  timeout?: number
+}
+
 const components = new Set<Component>()
 let shutdown: Promise<void> | null
 
@@ -9,7 +14,7 @@ function timeoutError() {
   })
 }
 
-function drain({ timeout = 10000 } = {}) {
+function drain({ timeout = 10000 }: DrainOptions = {}) {
   if (shutdown) return shutdown
   if (!Number.isInteger(timeout) || timeout < 0 || timeout > 2147483647) {
     return Promise.reject(new RangeError('Invalid drain timeout'))
@@ -44,7 +49,11 @@ function drain({ timeout = 10000 } = {}) {
     for (const requester of requesters) {
       if (requester.pending) requester.abortPending()
     }
-    for (const component of current) component.close()
+    for (const component of current) {
+      // Publishers stay available until in-flight handlers finish.
+      if (component.type === 'pub-emitter') component.draining = true
+      component.close()
+    }
     shutdown = null
   })
   return shutdown
@@ -56,3 +65,4 @@ function register(component: Component) {
 }
 
 export default { register, components, drain, timeoutError }
+export { register, components, drain, timeoutError }

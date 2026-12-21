@@ -1,10 +1,7 @@
-import type {
-  Message,
-  ActorOptions,
-  DiscoveryOptions,
-  DrainOptions,
-  PeerNode,
-} from './types'
+import type { Message } from './components/messages'
+import type { ActorOptions } from './components/actor'
+import type { DiscoveryOptions, PeerNode } from './components/discovery'
+import type { DrainOptions } from './drain'
 import type { Listener, OnOptions } from 'eventemitter2'
 import type ActorImpl from './components/actor'
 import type RequesterImpl from './components/requester'
@@ -118,7 +115,7 @@ interface Send<C extends Contract<C>> extends ObjectSend<C> {
 }
 
 // With no contract, retain the dynamic API and allow explicit response types.
-interface DynamicSend {
+export interface DynamicSend {
   <T = any>(type: string | Message, callback: Reply<T>): void
   <T = any>(type: string, data: object, callback: Reply<T>): void
   <T = any>(type: string | Message, callback: ErrorOnly<T>): void
@@ -152,13 +149,11 @@ interface Requests<C extends Contract<C>> {
   send: Send<C>
 }
 interface DynamicEvents {
-  readonly publisher: Publisher
   publish<T = unknown>(topic: string, data?: T): void
   subscribe<T = any>(topic: string, handler: (data: T) => void): this
   unsubscribe<T = any>(topic: string, handler: (data: T) => void): this
 }
 interface Events<E> {
-  readonly publisher: Publisher<E>
   publish<K extends Key<E>>(topic: K, ...args: EventArgs<E[K]>): void
   subscribe<K extends Key<E>>(
     topic: K,
@@ -172,6 +167,7 @@ interface Events<E> {
 export type Actor<C extends Contract<C> = never, E = never> = Omit<
   ActorImpl,
   | keyof DynamicEvents
+  | 'publisher'
   | 'subscriber'
   | 'send'
   | 'on'
@@ -180,6 +176,7 @@ export type Actor<C extends Contract<C> = never, E = never> = Omit<
   | 'responder'
 > &
   ([E] extends [never] ? DynamicEvents : Events<E>) & {
+    readonly publisher: Publisher<E>
     subscriber?: Subscriber<E>
     requester?: Requester<C>
     responder?: Responder<C>
@@ -279,6 +276,8 @@ export interface Cote extends DynamicRequests, DynamicEvents {
   Sockend: typeof Sockend
   Monitor: typeof Monitor
   MonitoringTool: typeof MonitoringTool & {
-    new (port?: number): ReturnType<typeof MonitoringTool>
+    new (
+      ...args: Parameters<typeof MonitoringTool>
+    ): ReturnType<typeof MonitoringTool>
   }
 }

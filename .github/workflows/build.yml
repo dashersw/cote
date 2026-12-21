@@ -23,8 +23,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run test:package
-      # Test files bind real sockets and share a port range.
-      - run: npm test -- --concurrency=1
+      - run: npm test -- --concurrency=4
       - name: Generate LCOV report
         if: matrix.node == 26
         run: npm run coverage -- --reporter=lcovonly

@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 // Test the actual process failure without replacing AVA's exception handlers.
 test('Redis discovery surfaces a refused connection', async t => {
   const script = `
-    import cote from 'cote'
+    import cote from './dist/src/index.js'
     const { Requester, Responder } = cote({ log: false })
     new Requester({ name: 'redis requester' })
     new Responder({ name: 'redis responder' })

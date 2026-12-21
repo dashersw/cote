@@ -1,3 +1,4 @@
+import { until } from './helpers/requests'
 import createCote from '../src'
 import test from './helpers/test'
 import LogSuppress from '../lib/log-suppress'
@@ -133,36 +134,44 @@ test.cb('Responder throws unknown error', t => {
   )
 })
 
-test.cb('Does not try to reconnect twice to the same responder', t => {
-  const key = r.generate()
+test.serial(
+  'Does not try to reconnect twice to the same responder',
+  async t => {
+    const key = r.generate()
 
-  Requester.setUseHostNames(true)
-  const requester = new Requester({ name: `${t.title}: keyed requester`, key })
-  const responder = new Responder({ name: `${t.title}: keyed responder`, key })
+    const previous = Requester.useHostNames
+    Requester.setUseHostNames(true)
+    t.teardown(() => Requester.setUseHostNames(previous))
+    const requester = new Requester({
+      name: `${t.title}: keyed requester`,
+      key,
+    })
+    const responder = new Responder({
+      name: `${t.title}: keyed responder`,
+      key,
+    })
 
-  responder.sock.on('connect', () => {
-    const stub = sinon.stub(responder.discovery!, 'hello')
-
-    setTimeout(() => {
-      stub.restore()
-
-      requester.on('cote:added', obj => {
-        const address = Requester.useHostNames ? obj.hostName : obj.address
-
-        const alreadyConnected = requester.sock.socks.some(
-          s =>
-            (Requester.useHostNames
-              ? s._host == obj.hostName
-              : s.remoteAddress == address) &&
-            s.remotePort == obj.advertisement.port
-        )
-
-        t.true(alreadyConnected)
-        t.end()
-      })
-    }, 8000)
-  })
-})
+    const socket = requester.sock
+    await until('verified responder', () => !!socket.socks[0]?.id)
+    const peer = socket.socks[0]
+    const id = peer.id!
+    const discovery = requester.discovery
+    const connect = sinon.spy(socket, 'connect')
+    discovery.nodes[id].lastSeen = 0
+    discovery.check()
+    t.false(id in discovery.nodes)
+    let added = false
+    requester.on('cote:added', node => {
+      if (node.id === id) added = true
+    })
+    responder.discovery!.hello()
+    await until('rediscovered responder', () => added)
+    t.is(socket.socks.length, 1)
+    t.is(socket.socks[0], peer)
+    t.is(peer.remotePort, responder.advertisement.port)
+    t.false(connect.called)
+  }
+)
 
 test.serial.cb('Responder reruns portfinder on EADDRINUSE error', t => {
   const key = r.generate()

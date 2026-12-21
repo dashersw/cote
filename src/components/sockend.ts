@@ -1,16 +1,32 @@
+import type { DiscoveryOptions } from './discovery'
+import type { Message } from './messages'
 import type Discovery from './discovery'
-import Component from './component'
+import Component, { type Advertisement, type Callback } from './component'
 import Configurable from './configurable'
 import type { Server, Socket } from 'socket.io'
-import type {
-  Advertisement,
-  DiscoveryOptions,
-  Message,
-  BridgeSocket,
-  Callback,
-} from '../types'
 import Subscriber from './subscriber'
 import Requester from './requester'
+
+// Socket.IO reserves these names for its own connection lifecycle.
+const reservedEvents = new Set([
+  'connect',
+  'connect_error',
+  'disconnect',
+  'disconnecting',
+  'newListener',
+  'removeListener',
+])
+
+function connected(
+  sockets: Map<string, BridgeSocket> | Record<string, BridgeSocket>
+) {
+  return sockets instanceof Map ? sockets.values() : Object.values(sockets)
+}
+
+export interface BridgeSocket {
+  removeListener(event: string, listener: Callback): unknown
+  on(event: string, listener: Callback): unknown
+}
 
 // The server determines the event maps and socket.data visible to transforms.
 interface LegacyEmitter {
@@ -44,6 +60,28 @@ class Sockend<S extends AnyServer = Server> extends Component {
   declare static setUseHostNames: (useHostNames?: boolean) => void
 
   declare discovery: Discovery
+  private readonly web = new Map<string, () => Iterable<BridgeSocket>>()
+  private readonly clientNumbers = new WeakMap<BridgeSocket, number>()
+  private nextClient = 1
+
+  clientNumber(socket: BridgeSocket) {
+    if (!this.clientNumbers.has(socket))
+      this.clientNumbers.set(socket, this.nextClient++)
+    return this.clientNumbers.get(socket)!
+  }
+  // Only sampled by connected monitors. Never expose socket IDs or handshake data.
+  webClients() {
+    return Array.from(this.web, ([namespace, sockets]) => {
+      const clients: number[] = []
+      let count = 0
+      for (const socket of sockets()) {
+        count++
+        if (clients.length === 20) continue
+        clients.push(this.clientNumber(socket))
+      }
+      return { namespace, count, clients }
+    })
+  }
   declare requesterTransformators: Array<
     (data: Message, socket: Client<S>) => void
   >
@@ -90,6 +128,7 @@ class Sockend<S extends AnyServer = Server> extends Component {
       const requester = new Requester(
         {
           name: 'sockendReq',
+          gateway: this.discovery.me.id,
           routeByType: advertisement.routeByType,
           namespace,
           key: originalKey,
@@ -112,6 +151,8 @@ class Sockend<S extends AnyServer = Server> extends Component {
       const topics = new Set(obj.advertisement.respondsTo)
       const listeners = new WeakMap<BridgeSocket, Map<string, Callback>>()
       const attach = (socket: BridgeSocket) => {
+        // An earlier connection listener can close the bridge during dispatch.
+        if (this.closed || this.draining) return
         let handlers = listeners.get(socket)
         if (!handlers) {
           handlers = new Map()
@@ -126,16 +167,17 @@ class Sockend<S extends AnyServer = Server> extends Component {
             }
 
             if (this.draining || this.closed) {
-              if (cb) cb({ code: 'COTE_DRAINING' })
+              if (typeof cb === 'function') cb({ code: 'COTE_DRAINING' })
               return
             }
+            if (data == null || typeof data !== 'object') data = {}
             data.type = topic
 
             this.requesterTransformators.forEach(transFn =>
               transFn(data, socket as Client<S>)
             )
 
-            requester.send(data, cb)
+            requester.send(data, typeof cb === 'function' ? cb : () => {})
           }
           handlers.set(topic, handle)
           socket.on(topic, handle)
@@ -148,10 +190,8 @@ class Sockend<S extends AnyServer = Server> extends Component {
       server.on('connection', obj.requesterSocketHandler)
 
       // Socket.IO 2 stores connected sockets by ID. Versions 3+ use a Map.
-      const clients = () =>
-        server.sockets instanceof Map
-          ? server.sockets.values()
-          : Object.values(server.sockets)
+      const clients = () => connected(server.sockets)
+      this.web.set('/' + normalizedNamespace, clients)
       for (const socket of clients()) {
         obj.requesterSocketHandler(socket)
       }
@@ -162,7 +202,8 @@ class Sockend<S extends AnyServer = Server> extends Component {
       cleanup.push(() => {
         server.removeListener('connection', attach)
         for (const socket of clients()) {
-          const handlers = listeners.get(socket)!
+          const handlers = listeners.get(socket)
+          if (!handlers) continue
           for (const [topic, handle] of handlers)
             socket.removeListener(topic, handle)
         }
@@ -197,6 +238,7 @@ class Sockend<S extends AnyServer = Server> extends Component {
       const subscriber = new Subscriber(
         {
           name: 'sockendSub',
+          gateway: this.discovery.me.id,
           namespace: namespace,
           key: originalKey,
           subscribesTo: obj.advertisement.broadcasts,
@@ -209,7 +251,11 @@ class Sockend<S extends AnyServer = Server> extends Component {
         if (JSON.stringify(node.advertisement.broadcasts) !== broadcasts) return
         connect(node)
       }
-      subscriber.onMonitorAdded = () => {}
+      const path = '/' + normalizedNamespace
+      this.web.set(path, () => {
+        const sockets = io.of(path).sockets
+        return connected(sockets)
+      })
 
       cleanup.push(() => subscriber.close())
       obj.subscriber = subscriber
@@ -226,12 +272,13 @@ class Sockend<S extends AnyServer = Server> extends Component {
         topic = topic.join('')
 
         const emitter = io.of(namespace)
-        if (data.__room) {
+        if (reservedEvents.has(topic) && emitter.sockets instanceof Map) return
+        if (data?.__room) {
           data.__rooms = new Set(data.__rooms || [])
           data.__rooms.add(data.__room)
           delete data.__room
         }
-        if (data.__rooms) {
+        if (data?.__rooms) {
           const rooms = data.__rooms
           delete data.__rooms
           rooms.forEach((room: string) => {

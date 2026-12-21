@@ -1,11 +1,12 @@
+import { compactReader, install as installFraming } from './framing'
+import { checkFirstFrame, verify } from './instance'
+import type { DiscoveryOptions, PeerNode } from './discovery'
 import type Discovery from './discovery'
-import Component from './component'
+import Component, { type Advertisement, type Callback } from './component'
 import Configurable from './configurable'
 import Monitorable, { type Monitoring } from './monitorable'
-import type { PeerNode, Callback } from '../types'
-import type { Advertisement, DiscoveryOptions } from '../types'
 import type { SubSocket } from '../transport'
-import { axon } from '../transport'
+import { axon, connectPeer } from '../transport'
 
 import colors from 'colors'
 
@@ -39,7 +40,12 @@ class Subscriber extends Component {
     this.startDiscovery()
 
     this.sock = new axon.types[this.type]()
+    installFraming(this.sock.sock)
     this.sock.sock.set('retry timeout', 0)
+    const decode = this.sock.sock.onmessage
+    this.sock.sock.onmessage = peer =>
+      compactReader(this.sock, decode.call(this.sock.sock, peer))
+    checkFirstFrame(this.sock.sock)
 
     this.advertisement.subscribesTo = this.advertisement.subscribesTo || ['*']
 
@@ -51,29 +57,24 @@ class Subscriber extends Component {
 
       topic = 'message::' + namespace + topic
 
-      ;(topic => {
-        this.sock.on(topic, (...args) => {
-          if (this.draining || this.closed) return
-          if (args.length == 1) {
-            args.unshift(topic.substr(9))
-          } else {
-            args[0] = namespace + args[0]
-          }
-
-          if (
-            this.listeners(args[0]).length === 0 &&
-            this.discoveryOptions.logUnknownEvents
-          ) {
-            this.discovery.log([
-              this.advertisement.name,
-              '>',
-              colors.yellow(`No listeners found for event: ${args[0]}`),
-            ])
-          }
-
-          this.emit(...(args as [string, ...unknown[]]))
-        })
-      })(topic)
+      const local = topic.slice(9)
+      this.sock.on(topic, (...args) => {
+        if (this.draining || this.closed) return
+        const name = args.length === 1 ? local : namespace + args[0]
+        if (
+          this.discoveryOptions.logUnknownEvents &&
+          !this.hasListeners(name)
+        ) {
+          this.discovery.log([
+            this.advertisement.name,
+            '>',
+            colors.yellow(`No listeners found for event: ${name}`),
+          ])
+        }
+        if (args.length === 2) this.emit(name, args[1])
+        else if (args.length === 1) this.emit(name, args[0])
+        else this.emit(name, ...args.slice(1))
+      })
     })
   }
 
@@ -84,41 +85,48 @@ class Subscriber extends Component {
       ? obj.hostName
       : obj.address
 
+    // A replacement may reuse the address before the previous FIN is read.
     const alreadyConnected = this.sock.sock.socks.some(
       s =>
         ((this.constructor as typeof Subscriber).useHostNames
           ? s._host == obj.hostName
           : s.remoteAddress == address) &&
-        s.remotePort == obj.advertisement.port
+        s.remotePort == obj.advertisement.port &&
+        s.id === obj.id
     )
 
     if (alreadyConnected) return
 
-    this.sock.connect(obj.advertisement.port!, address)
+    connectPeer(
+      this.sock,
+      obj.advertisement.port!,
+      address,
+      () => this.disconnected.add(obj),
+      peer => {
+        if (this.closed || this.discovery.isRetired(obj)) return peer.destroy()
+        peer.once('close', () => this.disconnected.add(obj))
+        verify(this.sock.sock, peer, obj, () => {
+          peer.id = obj.id
+          this.sock.sock.emit('identified', peer)
+        })
+      }
+    )
   }
 
   // All EventEmitter2 registration methods pass through _on, including once.
   _on(type: string, listener: Callback, prepend?: boolean, options?: unknown) {
-    return super._on(
+    const result = super._on(
       this.formatTypeWithNamespace(type),
       listener,
       prepend,
       options
     )
+    // Objectified handles call our public off() with their stored topic.
+    if (result !== this) result.event = type
+    return result
   }
 
   off(type: string, listener: Callback) {
-    // EventEmitter2's objectified handles pass the already qualified
-    // event back to off(). A user topic can also start with the namespace.
-    const namespace = this.advertisement.namespace
-    if (
-      namespace &&
-      typeof type === 'string' &&
-      type.startsWith(namespace + '::') &&
-      this.listeners(type).includes(listener)
-    ) {
-      return super.off(type, listener)
-    }
     return super.off(this.formatTypeWithNamespace(type), listener)
   }
 

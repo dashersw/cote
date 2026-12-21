@@ -1,325 +1,1848 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
-    <title>Management Console</title>
-    <style>
-      *,
-      html,
-      body {
-        margin: 0;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto',
-          'Oxygen', 'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans',
-          'Helvetica Neue', sans-serif;
-        font-size: 16px;
-        color: #52524f;
-      }
-
-      header,
-      footer {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        height: 80px;
-      }
-
-      h1 {
-        font-size: 2.5rem;
-        vertical-align: middle;
-      }
-
-      svg {
-        width: 100vw;
-        height: calc(100vh - 80px);
-      }
-    </style>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cote · Service monitor</title>
+    <link rel="stylesheet" href="/monitor.css" />
   </head>
-
   <body>
-    <script src="https://cdn.jsdelivr.net/lodash/4.14.0/lodash.min.js"></script>
-    <script src="https://d3js.org/d3.v4.min.js"></script>
-
-    <!-- These script are kept to dive deep into force layout of D3, if needed. -->
-    <!--<script src='//d3js.org/d3-collection.v1.js'></script>-->
-    <!--<script src='//d3js.org/d3-selection.v1.js'></script>-->
-    <!--<script src='//d3js.org/d3-timer.v1.js'></script>-->
-    <!--<script src='//d3js.org/d3-dispatch.v1.js'></script>-->
-    <!--<script src='//d3js.org/d3-quadtree.v1.js'></script>-->
-    <!--<script src='https://d3js.org/d3-drag.v1.js'></script>-->
-    <!--<script src='//d3js.org/d3-force.v1.js'></script>-->
-
-    <script src="/socket.io/socket.io.js"></script>
-    <script>
-      var socket = io.connect('/monitoring')
-    </script>
-
     <header>
-      <h1>Cote Monitor</h1>
+      <button
+        id="menu"
+        aria-label="Toggle navigation"
+        aria-controls="sidebar"
+        title="Toggle sidebar"
+        data-icon="menu"
+      ></button>
+      <img class="brand" src="/cote.png" alt="cote" />
+      <div class="separator"></div>
+      <span class="muted">Monitor</span>
+      <div class="spacer"></div>
+      <span id="updated"></span
+      ><span class="row" id="status" role="status">Connecting</span>
+      <button id="pause">Pause</button>
     </header>
     <main>
-      <div class="svg"></div>
+      <aside id="sidebar">
+        <div class="overview" id="stats"></div>
+        <nav aria-label="Monitor">
+          <h2>Network</h2>
+          <button id="mapView"><i data-icon="map"></i>Map</button>
+          <button id="listView"><i data-icon="node"></i>Services</button>
+          <button id="hostsView"><i data-icon="host"></i>Hosts</button>
+          <button id="clientsPageView">
+            <i data-icon="sockend"></i>Clients
+          </button>
+          <button id="discoveryView"><i data-icon="link"></i>Discovery</button>
+          <h2>Activity</h2>
+          <button id="activityView"><i data-icon="activity"></i>Traffic</button>
+          <button id="metricsView"><i data-icon="metrics"></i>Metrics</button>
+          <button id="tracesView"><i data-icon="traces"></i>Traces</button>
+          <h2>Diagnostics</h2>
+          <button id="errorsView"><i data-icon="alert"></i>Errors</button>
+          <button id="lifecycleView"><i data-icon="clock"></i>Lifecycle</button>
+        </nav>
+        <div id="items"></div>
+      </aside>
+      <div
+        id="rail"
+        role="separator"
+        aria-controls="sidebar"
+        aria-orientation="vertical"
+        aria-label="Resize sidebar"
+        aria-valuemin="224"
+        aria-valuemax="480"
+        tabindex="0"
+        title="Drag to resize · Double-click to reset"
+      ></div>
+      <section>
+        <div class="tools">
+          <h1 id="heading">Service map</h1>
+          <div class="spacer"></div>
+          <label class="search"
+            ><span data-icon="search"></span
+            ><input
+              id="query"
+              type="search"
+              aria-label="Find a service"
+              placeholder="Find a service…"
+          /></label>
+        </div>
+        <div id="rates">Waiting for telemetry…</div>
+        <div id="workspace">
+          <div id="content">
+            <div class="analysis" id="metrics" hidden></div>
+            <div class="analysis" id="traces" hidden></div>
+            <div class="analysis" id="errors" hidden></div>
+            <div class="analysis" id="lifecycle" hidden></div>
+            <div class="analysis" id="clientsPage" hidden></div>
+            <div class="analysis" id="connection" hidden></div>
+            <div id="activity" hidden>
+              <h2 id="distribution">Request distribution</h2>
+              <div id="balance">
+                <table aria-labelledby="distribution">
+                  <thead>
+                    <tr>
+                      <th>Requester</th>
+                      <th>Responder</th>
+                      <th>Request share</th>
+                      <th>Requests</th>
+                      <th>Replies</th>
+                      <th>Avg latency</th>
+                      <th>Pending</th>
+                      <th>Errors</th>
+                      <th>Timeouts</th>
+                    </tr>
+                  </thead>
+                </table>
+              </div>
+              <div class="row filters">
+                <h2>Live activity</h2>
+                <small id="dropped"></small><span class="spacer"></span>
+                <input
+                  type="search"
+                  id="match"
+                  placeholder="Search activity…"
+                  aria-label="Filter activity"
+                />
+                <select id="kind" aria-label="Message type">
+                  <option value="">All messages</option>
+                  <option value="request">Requests</option>
+                  <option value="reply">Replies</option>
+                  <option value="event">Published</option>
+                  <option value="received">Received</option>
+                  <option value="timeout">Timeouts</option>
+                  <option value="error">Errors</option>
+                  <option value="retry">Retries</option>
+                </select>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time · UTC</th>
+                    <th>Type</th>
+                    <th>Operation</th>
+                    <th>Route</th>
+                    <th>Namespace</th>
+                    <th>Reporting process</th>
+                    <th>Trace</th>
+                    <th>Request ID</th>
+                    <th>Duration</th>
+                  </tr>
+                </thead>
+                <tbody id="feed"></tbody>
+              </table>
+            </div>
+            <div id="hosts" hidden></div>
+            <div id="discovery" hidden></div>
+            <div
+              class="switch"
+              id="granularity"
+              role="group"
+              aria-label="Map detail"
+            >
+              <button id="processes" aria-pressed="true">Processes</button>
+              <button id="components" aria-pressed="false">Components</button>
+              <button id="namespaces" aria-pressed="false">Namespaces</button>
+              <button id="machines" aria-pressed="false">By host</button>
+              <button id="resetLayout" title="Reset positions and zoom">
+                Reset layout
+              </button>
+            </div>
+            <div id="scope" role="group" aria-label="Service filters">
+              <select id="environment" aria-label="Filter environment"></select>
+              <select id="space" aria-label="Filter namespace"></select>
+              <select id="serviceKey" aria-label="Filter key"></select>
+              <select id="subset" aria-label="Filter subset"></select>
+              <select id="machine" aria-label="Filter host"></select>
+              <select id="instance" aria-label="Filter process"></select>
+            </div>
+            <div id="canvas">
+              <div id="plane">
+                <svg id="edges" width="1" height="1"></svg>
+                <div id="cards"></div>
+              </div>
+            </div>
+            <div id="list" hidden></div>
+            <div id="empty">Waiting for the first update…</div>
+            <div class="legend row" id="legend">
+              <span class="row"><b></b>Request</span
+              ><span class="row"><b class="reply"></b>Reply</span
+              ><span class="row"><b class="event"></b>Event</span>
+            </div>
+            <div class="controls" id="controls">
+              <button
+                id="minus"
+                aria-label="Zoom out"
+                data-icon="minus"
+              ></button>
+              <button id="zoom" title="Reset zoom">100%</button>
+              <button id="plus" aria-label="Zoom in" data-icon="plus"></button>
+              <div class="separator"></div>
+              <button
+                id="fit"
+                title="Fit map"
+                aria-label="Fit map"
+                data-icon="fit"
+              ></button>
+            </div>
+          </div>
+          <div
+            id="divider"
+            role="separator"
+            aria-label="Resize details"
+            aria-controls="detail"
+            aria-orientation="vertical"
+            aria-valuemin="320"
+            tabindex="0"
+            title="Drag to resize · Double-click to reset"
+          ></div>
+          <div id="detail" hidden></div>
+        </div>
+      </section>
     </main>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="/insights.js"></script>
     <script>
-      const SVGDimensions = getSVGDimensions(document, window)
-
-      const config = {
-        /* SVG variables */
-        svgElmSpecifier: '.svg',
-        svgWidth: SVGDimensions.svgWidth,
-        svgHeight: SVGDimensions.svgHeight - 80, // 80px is the header size
-
-        /* Hosts radius */
-        host: {
-          radius: 15,
-          color: '#FFEE93',
-          textColor: '#D4C266',
-        },
-        process: {
-          radius: 10,
-          color: '#A0CED9',
-          textColor: '#8FBBC5',
-        },
-        node: {
-          radius: 5,
-          color: '#ADF7B6',
-          textColor: '#9EC3A3',
-        },
-
-        /* Text element variables */
-        textDx: '14',
-        textDy: '.31rem',
-
-        /********************************/
-        /* Force layout configuration */
-        /********************************/
-        strength: 50, // charge
-        distanceMin: 20, // distance min btw nodes
-
-        /* Link configuration */
-        linkDistance: {
-          hostProcess: 40,
-          processNode: 40,
-          nodeNode: 40,
-        },
-
-        linkStrength: {
-          hostProcess: 1,
-          processNode: 1,
-          nodeNode: 1,
-        },
-        linkIterations: 30,
-
-        linkColor: '#f1db6b',
-
-        collide: {
-          offset: 8,
-          iteration: 16,
-        },
+      const $ = id => document.getElementById(id)
+      const paths = {
+        metrics: 'M4 20V12M10 20V5M16 20V9M22 20V3',
+        traces: 'M3 4H21M6 9H14M9 14H12M15 14H20M6 19H17',
+        alert: 'M12 3 2 21H22ZM12 10V14M12 17V17.2',
+        sockend: 'M2 4H22V18H2ZM8 22H16M12 18V22M2 8H22',
+        req: 'M3 4 22 2 14 21 10 13 3 4ZM10 13 22 2',
+        rep: 'M4 10 10 4M4 10 10 16M4 10H15Q21 10 21 17V20',
+        'pub-emitter':
+          'M8 8Q4 12 8 16M16 8Q20 12 16 16M5 5Q-1 12 5 19M19 5Q25 12 19 19M12 11a1 1 0 1 0 .1 0',
+        'sub-emitter':
+          'M12 3V14M7 9L12 14 17 9M3 12V19Q3 21 5 21H19Q21 21 21 19V12',
+        node: 'M12 2 21 7 12 12 3 7ZM3 7V17L12 22 21 17V7M12 12V22',
+        process:
+          'M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22',
+        host: 'M3 3H21V10H3ZM3 14H21V21H3ZM7 6.5H8M7 17.5H8',
+        link: 'M10 14Q6 10 12 5L14 3A5 5 0 0 1 21 10L18 13M14 10Q18 14 12 19L10 21A5 5 0 0 1 3 14L6 11',
+        clock: 'M12 3A9 9 0 1 1 11.99 3M12 7V12L16 14',
+        activity: 'M2 12H7L10 3L14 21L17 12H22',
+        map: 'M9 2H15V8H9ZM2 16H8V22H2ZM16 16H22V22H16ZM12 8V12M5 16V12H19V16',
+        list: 'M4 5H5M4 12H5M4 19H5M10 5H21M10 12H21M10 19H21',
+        menu: 'M3 6H21M3 12H21M3 18H21',
+        search: 'M10 3A7 7 0 1 1 9.99 3M15 15L21 21',
+        pause: 'M8 5V19M16 5V19',
+        play: 'M6 4 20 12 6 20Z',
+        close: 'M5 5 19 19M19 5 5 19',
+        plus: 'M5 12H19M12 5V19',
+        minus: 'M5 12H19',
+        fit: 'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15',
       }
-
-      const { svgWidth, svgHeight } = config
-
-      const svg = d3
-        .select(config.svgElmSpecifier)
-        .append('svg')
-        .attr('width', svgWidth)
-        .attr('height', svgHeight)
-
-      let nodes = svg.selectAll('.node')
-      let links = svg.selectAll('.link')
-
-      const simulation = d3
-        .forceSimulation()
-        .force('charge', d3.forceManyBody())
-        .force('collide', configureCollisionDetection(config))
-        .force('link', configureLink(config))
-        .force('center', d3.forceCenter(svgWidth / 2, svgHeight / 2))
-        .on('tick', ticked)
-
-      const drag = d3
-        .drag()
-        .on('start', dragstarted)
-        .on('drag', dragged)
-        .on('end', dragended)
-
-      let alpha = 0.3
-
-      function update(data) {
-        // Update links
-        links = svg.selectAll('.link').data(data.links)
-
-        // Exit unused links
-        links.exit().remove()
-
-        // Enter new links
-        const linkEnter = links
-          .enter()
-          .append('line')
-          .classed('link', true)
-          .style('stroke', config.linkColor)
-
-        links = linkEnter.merge(links)
-
-        // Update Nodes
-        nodes = svg.selectAll('.node').data(data.nodes, d => d.id)
-
-        // Exit unused nodes.
-        nodes.exit().remove()
-
-        // Add new nodes
-        const nodeEnter = nodes
-          .enter()
-          .append('g')
-          .classed('node', true)
-          .call(drag)
-
-        nodeEnter
-          .append('circle')
-          .attr('r', d => config[d.type].radius)
-          .attr('fill', d => config[d.type].color)
-
-        nodeEnter
-          .append('text')
-          .classed('text', true)
-          .attr('x', config.textDx)
-          .attr('y', config.textDy)
-          .style('fill', d => config[d.type].textColor)
-          .text(d => d.name)
-
-        nodes = nodeEnter.merge(nodes)
-
-        data.nodes.forEach(node => (node.r = config[node.type].radius))
-
-        simulation.nodes(data.nodes)
-
-        simulation.force('link').links(data.links)
-
-        simulation.alphaTarget((alpha = alpha * 0.1)).restart()
+      function icon(name, size = 16) {
+        return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name] || paths.node}"/></svg>`
       }
-
-      function ticked() {
-        links
-          .attr('x1', d => d.source.x)
-          .attr('y1', d => d.source.y)
-          .attr('x2', d => d.target.x)
-          .attr('y2', d => d.target.y)
-
-        nodes.attr('transform', d => {
-          const radius = config[d.type].radius
-          const { svgWidth, svgHeight } = config
-
-          let posX = Math.max(radius, Math.min(svgWidth - radius, d.x))
-          let posY = Math.max(radius, Math.min(svgHeight - radius, d.y))
-          return 'translate(' + posX + ',' + posY + ')'
+      document
+        .querySelectorAll('[data-icon]')
+        .forEach(el => (el.innerHTML = icon(el.dataset.icon)))
+      const roles = new Map([
+        ['sockend', 'Sockend'],
+        ['req', 'Requester'],
+        ['rep', 'Responder'],
+        ['pub-emitter', 'Publisher'],
+        ['sub-emitter', 'Subscriber'],
+      ])
+      const color = n =>
+        n.role?.endsWith('-emitter')
+          ? 'var(--gold)'
+          : roles.has(n.role)
+            ? 'var(--lime)'
+            : '#ccc'
+      const label = n =>
+        (n.actor ? 'Actor · ' : '') + (roles.get(n.role) || 'Service')
+      const escape = value =>
+        String(value)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+      let services = [],
+        links = [],
+        selected = null,
+        latest,
+        paused = false,
+        connected = false,
+        lastTime,
+        signature
+      let scale = 1,
+        pan = { x: 0, y: 0 },
+        positions = new Map(),
+        drag
+      const canvas = $('canvas'),
+        plane = $('plane')
+      const width = 232,
+        height = 112
+      let ignoreClick = false
+      function identity(n, subtitle = label(n)) {
+        return `<span class="identity" style="--accent:${color(n)}"><i class="icon">${icon(roles.has(n.role) ? n.role : 'node', 20)}</i><span><span class="name">${escape(n.name)}</span><small>${escape(subtitle)}</small></span></span>`
+      }
+      function item(n) {
+        return `<button class="identity" data-index="${n.index}" aria-pressed="${selected === n.id}" style="--accent:${color(n)}"><i class="icon">${icon(roles.has(n.role) ? n.role : 'node', 18)}</i><span>${escape(n.name)}<small>${label(n)} · ${escape(n.namespace || 'default')}</small></span></button>`
+      }
+      function jump(n, page, text) {
+        const dest =
+          page === 'hosts'
+            ? href('hosts', { host: n.process?.host?.name })
+            : page === 'process'
+              ? href('hosts', {
+                  host: n.process?.host?.name,
+                  process: n.process?.id,
+                })
+              : page === 'activity'
+                ? href(page, { match: nameFor(n.id) })
+                : href(page, { component: n.id })
+        return anchor(dest, text || '—')
+      }
+      function anchor(dest, text) {
+        return `<a class="jump" data-route href="${escape(dest)}">${escape(text)}</a>`
+      }
+      function serviceLink(id) {
+        const n = services.find(n => n.id === id)
+        return n
+          ? `<button class="jump" data-index="${n.index}">${escape(nameFor(id))}</button>`
+          : `<span class="muted" title="${escape(id)}">${escape(insights.lastName(id) || 'Unknown')} · ${escape(String(id).slice(0, 6))}</span>`
+      }
+      let detailed = false,
+        processOpen = false
+      let grouping = 'processes',
+        mapKey = '',
+        saved = {},
+        mapNodes = [],
+        mapLinks = []
+      const namespaceOf = n => n.namespace || 'default',
+        hostOf = n => n.process?.host?.name || 'Unknown host'
+      const groupsBy = {
+        processes: n => n.process?.id || n.id,
+        components: n => n.process?.id || n.id,
+        namespaces: namespaceOf,
+        machines: hostOf,
+      }
+      function mapPath(key) {
+        return '/map/' + (key === 'machines' ? 'hosts' : key)
+      }
+      for (const key of Object.keys(groupsBy)) {
+        $(key).onclick = () => navigate(mapPath(key) + scopeQuery())
+      }
+      const dimensions = [
+        ['environment', 'environment', 'All environments', n => n.environment],
+        ['namespace', 'space', 'All namespaces', n => n.namespace],
+        ['key', 'serviceKey', 'All keys', n => n.serviceKey],
+        ['subset', 'subset', 'All subsets', n => n.subset],
+        ['host', 'machine', 'All hosts', hostOf],
+      ]
+      // Empty select values mean "all". Escape literal values starting with ~.
+      const optionId = value =>
+        !value ? '~' : value.startsWith('~') ? '~' + value : value
+      function scopeQuery() {
+        const search = new URLSearchParams(location.search)
+        const filters = new URLSearchParams()
+        for (const [key] of [...dimensions, ['process']])
+          if (search.has(key)) filters.set(key, search.get(key))
+        return filters.size ? '?' + filters : ''
+      }
+      function inScope(n, params) {
+        return dimensions.every(
+          ([key, , , read]) =>
+            !params.get(key) || optionId(read(n)) === params.get(key)
+        )
+      }
+      function applyScope() {
+        const params = new URLSearchParams(
+          dimensions.map(([key, id]) => [key, $(id).value])
+        )
+        const process = $('instance').value
+        const matches = services.some(
+          n => n.process?.id === process && inScope(n, params)
+        )
+        change({
+          ...Object.fromEntries(params),
+          process: matches ? process : null,
+          component: null,
+          group: null,
         })
       }
-
-      function dragstarted(d) {
-        if (!d3.event.active) {
-          simulation.alphaTarget(0.3).restart()
+      for (const [, id] of dimensions) $(id).onchange = applyScope
+      $('instance').onchange = applyScope
+      function scopedServices(search) {
+        const scoped = services.filter(n => inScope(n, search))
+        for (const [key, id, label, read] of dimensions) {
+          const choices = services.map(n => [
+            optionId(read(n)),
+            read(n)
+              ? key[0].toUpperCase() + key.slice(1) + ' · ' + read(n)
+              : 'No ' + key,
+          ])
+          mapOptions($(id), choices, label, search.get(key))
         }
-        d.fx = d.x
-        d.fy = d.y
+        const instance = search.get('process')
+        const processChoices = scoped
+          .filter(n => n.process?.id)
+          .map(({ process }) => [
+            process.id,
+            (process.name || 'Process') + ' · ' + process.id.slice(0, 8),
+          ])
+        mapOptions($('instance'), processChoices, 'All processes', instance)
+        return scoped.filter(n => !instance || n.process?.id === instance)
       }
-
-      function dragged(d) {
-        d.fx = d3.event.x
-        d.fy = d3.event.y
+      function setMap() {
+        const key =
+          Object.keys(groupsBy).find(
+            key => mapPath(key) === location.pathname
+          ) || 'processes'
+        const next = 'cote.layout.' + key + scopeQuery()
+        if (next === mapKey) return
+        mapKey = next
+        grouping = key
+        detailed = key === 'components'
+        for (const choice of Object.keys(groupsBy))
+          $(choice).setAttribute('aria-pressed', String(choice === key))
+        saved = {}
+        try {
+          saved = JSON.parse(localStorage.getItem(mapKey)) || {}
+        } catch {}
+        layout()
       }
-
-      function dragended(d) {
-        if (!d3.event.active) {
-          simulation.alphaTarget(0)
+      function saveMap() {
+        if (!positions.size || canvas.hidden) return
+        saved = { scale, pan: { ...pan }, points: [...positions] }
+        try {
+          localStorage.setItem(mapKey, JSON.stringify(saved))
+        } catch {}
+      }
+      function restoreCamera() {
+        if (!positions.size || canvas.hidden) return
+        if (saved.pan && Number.isFinite(saved.scale)) {
+          pan = { ...saved.pan }
+          scale = saved.scale
+          transform()
+        } else fit()
+      }
+      $('resetLayout').onclick = () => {
+        saved = {}
+        try {
+          localStorage.removeItem(mapKey)
+        } catch {}
+        layout()
+      }
+      function mapOptions(el, choices, all, value) {
+        const options = new Map(choices)
+        if (value && !options.has(value))
+          options.set(value, 'Unavailable · ' + value.slice(0, 8))
+        el.replaceChildren(
+          new Option(all, ''),
+          ...[...options]
+            .sort((a, b) => a[1].localeCompare(b[1]))
+            .map(([id, label]) => new Option(label, id))
+        )
+        el.value = value || ''
+        el.title = el.selectedOptions[0].text
+      }
+      function inspect(id, overview = false) {
+        processOpen = overview
+        selected = id
+        const n = services.find(s => s.id === id)
+        $('detail').hidden = !n
+        if (n && overview) {
+          const members = n.group.members
+          $('detail').innerHTML =
+            `<div class="row"><h2>Process · ${members.length} components</h2><button id="close" aria-label="Close details">${icon('close')}</button></div><dl><dt>Host</dt><dd>${jump(n, 'hosts', n.process?.host?.name)}</dd><dt>Process</dt><dd>${jump(n, 'process', n.process?.name)}</dd><dt>Process ID</dt><dd>${escape(n.process.id)}</dd></dl><div id="messages"></div><div id="clients"></div><button class="chip" id="expand">Show separate components</button>${members.map(item).join('')}`
+          $('close').onclick = clearSelection
+          $('expand').onclick = () => navigate('/map/components' + scopeQuery())
+        } else if (n) {
+          const peers =
+            n.role === 'sockend'
+              ? services.filter(m => m.gateway === n.id)
+              : n.peers
+          const owner = n.gateway && services.find(m => m.id === n.gateway)
+          const values = [
+            ['Environment', n.environment],
+            ['Namespace', n.namespace],
+            ['Key', n.serviceKey],
+            ['Subset', n.subset],
+            ['Host', n.process?.host?.name],
+            ['Process', n.process?.name],
+            ['Service ID', n.id],
+          ]
+          $('detail').innerHTML =
+            `<div class="row">${identity(n)}<button id="close" aria-label="Close details">${icon('close')}</button></div><dl>${values.map(([k, v]) => `<dt>${k}</dt><dd>${['Host', 'Process'].includes(k) ? jump(n, k === 'Host' ? 'hosts' : 'process', v) : escape(v || '—')}</dd>`).join('')}</dl><div id="presence"></div><div id="strategy"></div><div id="messages"></div><div id="clients"></div><div class="row">${['map', 'list', 'discovery', 'activity'].map(page => jump(n, page, { map: 'Map', list: 'Services', discovery: 'Discovery', activity: 'Traffic' }[page])).join('')}</div>${owner ? `<h2>Sockend</h2>${item(owner)}` : ''}<h2>${n.role === 'sockend' ? 'Bridge components' : 'Connected services'} · ${peers.length}</h2>${peers.map(item).join('')}<div id="directions">${directions(n)}</div>`
+          showStrategy(n)
+          $('close').onclick = clearSelection
         }
-
-        d.fx = d3.event.x
-        d.fy = d3.event.y
-      }
-
-      function isHostProcessConnection(d) {
-        return (
-          (d.source.type == 'host' && d.target.type == 'process') ||
-          (d.target.type == 'host' && d.source.type == 'process')
-        )
-      }
-
-      function isProcessNodeConnection(d) {
-        return (
-          (d.source.type == 'process' && d.target.type == 'node') ||
-          (d.source.type == 'node' && d.target.type == 'process')
-        )
-      }
-
-      function configureLink(config) {
-        return d3.forceLink()
-        //         .distance((d) => {
-        //             let distance = 0;
-        //     if (isHostProcessConnection(d)) {
-        //         distance = config.linkDistance.hostProcess;
-        //     } else if(isProcessNodeConnection(d)) {
-        //         distance = config.linkDistance.processNode;
-        //     }
-        //     else distance = config.linkDistance.nodeNode;
-
-        //     return Math.max(distance, config.distanceMin);
-        // });
-      }
-
-      function configureCollisionDetection(config) {
-        return d3
-          .forceCollide(d => d.r * 4 + config.collide.offset)
-          .iterations(config.collide.iteration)
-      }
-
-      function injectPreviousLocations(data, simulation) {
-        const newData = Object.assign([], data)
-
-        _.forEach(newData.nodes, node => {
-          const oldNode = _.filter(
-            simulation.nodes(),
-            simulationNode => simulationNode.id == node.id
+        document.querySelectorAll('[data-index]').forEach(el => {
+          const service = services[el.dataset.index]
+          el.setAttribute(
+            'aria-pressed',
+            String(
+              (!overview && n === service) ||
+                (el.classList.contains('node') && n?.group === service.group)
+            )
           )
-
-          if (oldNode.length == 1) {
-            node.x = oldNode[0].x
-            node.y = oldNode[0].y
-            node.fx = oldNode[0].fx ? oldNode[0].fx : null
-            node.fy = oldNode[0].fy ? oldNode[0].fy : null
-          }
+          el.classList.toggle(
+            'dim',
+            el.classList.contains('node') &&
+              !!n &&
+              service.group !== n.group &&
+              !n.group.members.some(m =>
+                m.peers.some(p => p.group === service.group)
+              )
+          )
         })
-
-        return newData
+        refreshMap()
       }
+      function showStrategy(n) {
+        const strategy = reports.get(n.id)?.strategy
+        $('strategy').textContent = strategy || ''
+      }
+      function update(data) {
+        const key = JSON.stringify(data)
+        if (key === signature) return
+        drag = null
+        signature = key
+        const nodes = data.nodes.map(n => ({ ...n, peers: [] }))
+        links = []
+        for (const link of data.links) {
+          let a = nodes[link.source],
+            b = nodes[link.target]
+          if (!a || !b) continue
+          if (b.type === 'host') a.host = b
+          if (b.type === 'process') a.process = b
+          if (a.type !== 'node' || b.type !== 'node') continue
+          if (b.role === 'req') [a, b] = [b, a]
+          links.push([a, b])
+          a.peers.push(b)
+          b.peers.push(a)
+        }
+        for (const n of nodes)
+          if (n.gateway) {
+            const owner = nodes.find(o => o.id === n.gateway)
+            if (owner) n.name = owner.name
+          }
+        services = nodes
+          .filter(n => n.type === 'node')
+          .sort((a, b) => a.name.localeCompare(b.name))
+        services.forEach((n, i) => (n.index = i))
+        const counts = [
+          ['node', 'Services', services.length],
+          ['link', 'Connections', links.length],
+          [
+            'process',
+            'Processes',
+            nodes.filter(n => n.type === 'process').length,
+          ],
+          ['host', 'Hosts', nodes.filter(n => n.type === 'host').length],
+        ]
+        $('stats').innerHTML = counts
+          .map(
+            ([kind, name, count]) =>
+              `<div><div class="stat">${icon(kind)}${name}</div><strong>${count}</strong></div>`
+          )
+          .join('')
 
-      socket.on('statusUpdate', data => {
-        alpha = 0.3
-        const newData = injectPreviousLocations(data, simulation)
-        update(newData)
-      })
+        layout()
+        restoreSelection()
+      }
+      function layout() {
+        drag = null
+        positions = new Map()
+        // Keep the process columns stable when expanding individual components.
+        const search = new URLSearchParams(location.search)
+        mapNodes = mode === 'map' ? scopedServices(search) : services
+        const visible = new Set(mapNodes)
+        mapLinks = links.filter(([a, b]) => visible.has(a) && visible.has(b))
+        const groups = new Map()
+        for (const n of services) {
+          n.processGroup = n.group = { members: [n] }
+          if (!visible.has(n)) continue
+          const key = groupsBy[grouping](n)
+          if (!groups.has(key))
+            groups.set(key, {
+              members: [],
+              inputs: new Set(),
+              outputs: new Set(),
+              level: 0,
+            })
+          n.group = groups.get(key)
+          n.group.members.push(n)
+          n.processGroup = n.group
+        }
+        for (const [a, b] of mapLinks) {
+          if (a.group === b.group) continue
+          a.group.outputs.add(b.group)
+          b.group.inputs.add(a.group)
+        }
+        const processes = [...groups.values()]
+        const cards = []
+        // Place a service after its upstream dependencies. Break cycles in stable order.
+        const remaining = new Set(processes)
+        const columns = []
+        while (remaining.size) {
+          const ready = [...remaining].filter(g =>
+            [...g.inputs].every(parent => !remaining.has(parent))
+          )
+          if (!ready.length) {
+            const next = [...remaining].find(
+              g =>
+                g.members.some(n => n.role === 'req') &&
+                !g.members.some(
+                  n =>
+                    n.role === 'rep' &&
+                    n.peers.some(p => remaining.has(p.group))
+                )
+            )
+            ready.push(next || remaining.values().next().value)
+          }
+          for (const g of ready) {
+            remaining.delete(g)
+            g.level = Math.max(
+              0,
+              ...[...g.inputs]
+                .filter(parent => !remaining.has(parent))
+                .map(parent => parent.level + 1)
+            )
+            const column = (columns[g.level] ??= [])
+            g.row = column.length
+            column.push(g)
+          }
+        }
+        let x = 0
+        for (const column of columns) {
+          column.sort(
+            (a, b) =>
+              (a.inputs.values().next().value?.row || 0) -
+              (b.inputs.values().next().value?.row || 0)
+          )
+          column.forEach((g, row) => (g.row = row))
+          const rows = detailed
+            ? column.flatMap(g => {
+                const order = n =>
+                  n.role === 'sockend'
+                    ? -2
+                    : n.role === 'sub-emitter' &&
+                        n.peers.some(p => p.group.level > g.level)
+                      ? 999
+                      : n.role === 'rep' || n.role === 'sub-emitter'
+                        ? -1
+                        : Math.min(...n.peers.map(p => p.group.row))
+                return [...g.members]
+                  .sort((a, b) => order(a) - order(b))
+                  .map(n => ({ level: g.level, members: [n] }))
+              })
+            : column
+          const gap = (g, prev) =>
+            !detailed
+              ? 145
+              : g.members[0].processGroup === prev.members[0].processGroup
+                ? 134
+                : 195
+          // Wrap tall layers into short columns without splitting a process.
+          const stacks = [[]]
+          for (const row of rows) {
+            const stack = stacks.at(-1)
+            if (
+              mapNodes.length >= 50 &&
+              stack.length >= 8 &&
+              stack.at(-1).members[0].processGroup !==
+                row.members[0].processGroup
+            )
+              stacks.push([row])
+            else stack.push(row)
+          }
+          for (const stack of stacks) {
+            const rows = stack
+            const offsets = [0]
+            for (let i = 1; i < rows.length; i++)
+              offsets.push(offsets[i - 1] + gap(rows[i], rows[i - 1]))
+            rows.forEach((g, row) => {
+              cards.push(g)
+              const point = {
+                x,
+                y: offsets[row] - offsets.at(-1) / 2,
+              }
+              for (const n of g.members) positions.set(n.id, point)
+            })
+            x += columns.length > 2 || mapNodes.length >= 50 ? 392 : 500
+          }
+        }
+        const previous = new Map(saved.points)
+        for (const n of mapNodes) {
+          const p = previous.get(n.id)
+          if (p) Object.assign(positions.get(n.id), p)
+        }
+        if (detailed) {
+          for (const g of cards) {
+            g.inputs = new Set()
+            g.outputs = new Set()
+            g.members[0].group = g
+          }
+          for (const [a, b] of mapLinks) {
+            a.group.outputs.add(b.group)
+            b.group.inputs.add(a.group)
+          }
+        }
+        $('cards').innerHTML = cards
+          .map(g => {
+            const n = g.members[0]
+            if (grouping === 'machines' || grouping === 'namespaces') {
+              const name = groupsBy[grouping](n)
+              const count = new Set(g.members.map(m => m.process?.id)).size
+              return `<button class="node" data-index="${n.index}" style="--accent:var(--lime)">${identity({ ...n, name, role: 'process' }, g.members.length + ' components')}<span class="command cut">${count} processes · Explore →</span></button>`
+            }
+            if (g.members.length > 1) {
+              const names = [...new Set(g.members.map(m => m.name))]
+              const name = names.length === 1 ? n.name : n.process.name
+              const title = names.join(' · ')
+              const summary = identity(
+                { ...n, name, role: 'process' },
+                g.members.length + ' components'
+              )
+              return `<button class="node" data-index="${n.index}" title="${escape(title)}" style="--accent:var(--lime)">${summary}<span class="command cut" ${g.members.some(m => m.role === 'sockend') ? `data-web="${n.index}"` : ''}>${escape([...new Set(g.members.map(m => m.namespace || 'default'))].join(' / '))}</span>${g.inputs.size ? '<i class="port"></i>' : ''}${g.outputs.size ? '<i class="port right"></i>' : ''}</button>`
+            }
+            const types = label(n)
+            const scopes = n.namespace || 'default'
+            return `<button class="node" data-index="${n.index}" style="--accent:${color(n)}">${identity(n, types)}<span class="command cut" ${n.role === 'sockend' ? `data-web="${n.index}"` : ''}>${escape(scopes)}</span>${g.inputs.size ? '<i class="port"></i>' : ''}${g.outputs.size ? '<i class="port right"></i>' : ''}</button>`
+          })
+          .join('')
+        draw()
+        restoreCamera()
+        filter()
+        const chosen = services.find(n => n.id === selected)
+        inspect(
+          chosen?.id || null,
+          !!(processOpen && chosen?.group.members.length > 1)
+        )
+      }
+      function filter() {
+        const q = $('query').value.toLowerCase().trim()
+        const candidates =
+          mode === 'list'
+            ? scopedServices(new URLSearchParams(location.search))
+            : mode === 'map'
+              ? mapNodes
+              : services
+        const matches = candidates.filter(n =>
+          [
+            n.name,
+            n.namespace,
+            n.environment,
+            n.serviceKey,
+            n.subset,
+            label(n),
+            n.process?.name,
+            n.process?.host?.name,
+          ]
+            .join(' ')
+            .toLowerCase()
+            .includes(q)
+        )
+        $('items').innerHTML =
+          matches.map(item).join('') ||
+          '<p class="muted" style="padding:10px">No services found</p>'
+        $('list').innerHTML =
+          `<table><thead><tr><th>Service</th><th>Role</th><th>Environment</th><th>Namespace</th><th>Key</th><th>Subset</th><th>Process</th><th>Connections</th></tr></thead><tbody>${matches.map(n => `<tr data-row="${n.index}"><td>${item(n)}</td><td>${label(n)}</td>${[n.environment, n.namespace, n.serviceKey, n.subset].map(v => `<td><code>${escape(v || '—')}</code></td>`).join('')}<td>${jump(n, 'process', n.process?.name)}</td><td>${jump(n, 'map', String(n.peers.length))}</td></tr>`).join('') || '<tr><td colspan="8">No matching services</td></tr>'}</tbody></table>`
+        renderHosts(matches)
+        $('empty').hidden = mode !== 'map' || matches.length > 0
+        $('empty').textContent = services.length
+          ? 'No matching services'
+          : 'Waiting for services…'
+        for (const el of $('cards').children)
+          el.style.opacity = services[el.dataset.index].group.members.some(m =>
+            matches.includes(m)
+          )
+            ? ''
+            : '.15'
+      }
+      let routes = []
+      let lastPools = new Map()
+      function webSummary(n) {
+        const gateways = processOpen
+          ? n.processGroup.members.filter(m => m.role === 'sockend')
+          : n.processGroup.members.filter(m => m.role === 'sockend' && m.id === (n.gateway || n.id))
+        return gateways.map(gatewaySummary).join('')
+      }
+      function gatewaySummary(gateway) {
+        const web = liveReport(gateway.id)?.web
+        if (!web) return '<small>Waiting for Sockend…</small>'
+        return (
+          '<h2>Web connections' + (processOpen ? ' · ' + escape(gateway.name) : '') + '</h2>' +
+          web
+            .map(
+              w =>
+                `<small>${escape(w.namespace)} · ${Number(w.count)} connected</small>${w.clients.map(id => `<span>${icon('sockend')} ${anchor(href('clientsPage', { client: gateway.id + '/' + id }), 'Client ' + Number(id))}</span>`).join('')}${w.count > w.clients.length ? ` +${w.count - w.clients.length} more` : ''}`
+            )
+            .join('')
+        )
+      }
+      function webCount(n) {
+        const gateways = n.group.members.filter(m => m.role === 'sockend')
+        const reports = gateways.map(m => liveReport(m.id)?.web)
+        if (!reports.length || reports.some(web => !web)) return 'Sockend · Waiting…'
+        const count = reports.flat().reduce((sum, w) => sum + w.count, 0)
+        return count + ' web connection' + (count === 1 ? '' : 's')
+      }
+      function messageTypes(node) {
+        const members = processOpen
+          ? node.processGroup.members
+          : node.role === 'sockend'
+            ? services.filter(n => n.gateway === node.id)
+            : [node]
+        const groups = new Map()
+        let truncated = false
+        function add(direction, names, source) {
+          if (!Array.isArray(names)) return
+          for (const name of names) {
+            if (typeof name !== 'string') continue
+            if (!groups.has(direction)) groups.set(direction, new Map())
+            const types = groups.get(direction)
+            if (!types.has(name)) types.set(name, new Set())
+            types.get(name).add(source)
+          }
+        }
+        for (const n of members) {
+          const report = liveReport(n.id)
+          const operations = reports.get(n.id)?.operations
+          truncated ||= !!report?.truncated
+          if (n.role === 'rep') {
+            add('Responds to', n.messages, 'Advertised')
+            add('Responds to', n.respondsTo, 'Sockend')
+            add('Responds to', report?.handlers, 'Registered')
+            add('Responds to', operations?.handled, 'Observed')
+          } else if (n.role === 'req') {
+            add('Requests', n.requests, 'Advertised')
+            add('Requests', operations?.request, 'Observed')
+            add('Replies received', operations?.reply, 'Observed')
+            add('Timeouts', operations?.timeout, 'Observed')
+            add('Errors', operations?.error, 'Observed')
+          } else if (n.role === 'pub-emitter') {
+            add('Publishes', n.broadcasts, 'Broadcasts')
+            add('Publishes', operations?.event, 'Observed')
+          } else if (n.role === 'sub-emitter') {
+            add('Subscribes to', n.subscribesTo, 'Advertised')
+            add('Subscribes to', report?.handlers, 'Registered')
+            add('Subscribes to', operations?.received, 'Observed')
+          }
+        }
+        const sections = [...groups]
+          .map(([direction, types]) => {
+            const chips = [...types]
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([name, sources]) => {
+                const observed = sources.has('Observed')
+                const cls = observed ? 'jump observed' : 'jump'
+                const hint = [...sources].join(' · ')
+                const url = href('activity', { match: name })
+                return `<a data-route class="${cls}" href="${escape(url)}" title="${escape(hint)}">${escape(name)}<small>${hint}</small></a>`
+              })
+              .join('')
+            return `<div class="direction"><span>${direction}</span><div class="types">${chips}</div></div>`
+          })
+          .join('')
+        return (
+          '<h2>Message types</h2>' +
+          (sections || '<p>No message types discovered yet.</p>') +
+          (truncated
+            ? '<p>Showing the first 256 observed types per category.</p>'
+            : '')
+        )
+      }
+      function refreshMap() {
+        for (const el of document.querySelectorAll('[data-web]'))
+          el.textContent = webCount(services[el.dataset.web])
+        const selectedNode = services.find(n => n.id === selected)
+        if (selectedNode && $('presence'))
+          $('presence').textContent =
+            insights.state(selectedNode.id) || 'Discovered'
+        for (const card of $('cards').children) {
+          const status = services[card.dataset.index].group.members.map(n =>
+            insights.state(n.id)
+          )
+          card.dataset.state = status.includes('Draining')
+            ? 'Draining'
+            : status.includes('Reconnecting')
+              ? 'Reconnecting'
+              : ''
+        }
+        if (selectedNode && !$('detail').hidden && $('messages')) {
+          const html = messageTypes(selectedNode)
+          if ($('messages').innerHTML !== html) $('messages').innerHTML = html
+        }
+        if (selectedNode && $('clients')) {
+          const summary = webSummary(selectedNode)
+          if ($('clients').innerHTML !== summary)
+            $('clients').innerHTML = summary
+        }
+        for (const [i, route] of routes.entries()) {
+          const { a, b, event, back } = route
+          const el = $('route' + i)
+          if (!el) continue
+          const counts = lastPools.get(a.id)?.get(b.id)
+          const published = liveReport(a.id)
+          const received = liveReport(b.id)
+          const observed =
+            event &&
+            published?.topics.find(topic => received?.topics.includes(topic))
+          const topic = observed || published?.topics[0]
+          if (topic && event) route.topic = topic
+          const forward = event ? observed : published?.peers[b.id]?.requests
+          const reverse = published?.peers[b.id]?.replies
+          const title = event
+            ? route.topic || 'Awaiting event'
+            : 'REQ ' + (back ? '← ' : '→ ') + (counts?.requests ?? '–')
 
-      function getSVGDimensions(document, window) {
-        const cWidth = document.documentElement.clientWidth
-        const cHeight = document.documentElement.clientHeight
-        const viewportWidth = Math.max(cWidth, window.innerWidth || 0)
-        const viewportHeight = Math.max(cHeight, window.innerHeight || 0)
-
-        return {
-          svgWidth: viewportWidth,
-          svgHeight: viewportHeight,
+          el.querySelector('.out').classList.toggle(
+            'active',
+            !!forward && !paused
+          )
+          el.querySelector('.in')?.classList.toggle(
+            'active',
+            !!reverse && !paused
+          )
+          const caption = $('caption' + i)
+          if (caption) {
+            caption.querySelector('.caption').textContent =
+              title.length > 18 ? title.slice(0, 17) + '…' : title
+            if (!event) {
+              const mean = counts?.replies
+                ? Math.round(counts.elapsed / counts.replies)
+                : null
+              const latency =
+                mean === null
+                  ? '—'
+                  : mean >= 1000
+                    ? (mean / 1000).toFixed(1) + ' s'
+                    : mean + ' ms'
+              caption.querySelector('.response').textContent =
+                `REP ${back ? '→' : '←'} ${counts?.replies ?? '–'} · ${latency}`
+              caption.querySelector('title').textContent =
+                mean === null
+                  ? 'No replies in this window'
+                  : `Mean reply latency · ${mean} ms`
+            }
+          }
+          const related =
+            !selectedNode ||
+            [a, b].some(n =>
+              processOpen
+                ? n.processGroup === selectedNode.processGroup
+                : n.group === selectedNode.group
+            )
+          el.style.opacity = related ? '1' : '.18'
         }
       }
+      function arrows(path, reverse, duration) {
+        const points = reverse ? '1;0' : '0;1'
+        const channel = reverse ? 'in' : 'out'
+        const rotation = reverse ? 'auto-reverse' : 'auto'
+        return `<g class="flow ${channel}" fill="none" stroke="${reverse ? '#eee' : 'currentColor'}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6"><path d="M-14 -4L-10 0L-14 4M-6 -4L-2 0L-6 4M2 -4L6 0L2 4"><animateMotion path="${path}" dur="${duration}s" repeatCount="indefinite" calcMode="linear" keyPoints="${points}" keyTimes="0;1" rotate="${rotation}"/></path></g>`
+      }
+      function draw() {
+        for (const el of $('cards').children) {
+          const p = positions.get(services[el.dataset.index].id)
+          el.style.transform = `translate(${p.x}px,${p.y}px)`
+        }
+        const frames = []
+        if (detailed) {
+          for (const process of new Set(mapNodes.map(n => n.processGroup))) {
+            const owner = process.members[0].process
+            if (!owner) continue
+            const command = owner.name.split(' ')[0]
+            const title =
+              command.length > 24 ? command.slice(0, 21) + '…' : command
+            const points = process.members.map(n => positions.get(n.id))
+            const y = Math.min(...points.map(p => p.y))
+            const bottom = Math.max(...points.map(p => p.y)) + height
+            frames.push(
+              `<rect x="${points[0].x - 15}" y="${y - 45}" width="${width + 30}" height="${bottom - y + 60}" rx="24" fill="#ffffff" fill-opacity=".035" stroke="#888" stroke-width="1.5" stroke-dasharray="6 5"/><g transform="translate(${points[0].x},${y - 17})"><text fill="#dedede" font-family="monospace" font-size="11.5">${escape(title)}</text><text x="232" fill="#aaa" text-anchor="end" font-family="monospace" font-size="11.5">#${escape(owner.id.slice(0, 6))}</text></g>`
+            )
+          }
+        }
+        const captions = []
+        const drawn = new Map()
+        const lanes = new Map()
+        routes = []
+        const floor = Math.max(
+          0,
+          ...[...positions.values()].map(point => point.y + height)
+        )
 
-      window.addEventListener('resize', () => {
-        const SVGDimensions = getSVGDimensions(document, window)
+        $('edges').innerHTML =
+          frames.join('') +
+          mapLinks
+            .filter(([a, b]) => {
+              if (detailed) return true
+              if (a.group === b.group) return false
+              if (!drawn.has(a.group)) drawn.set(a.group, new Set())
+              const targets = drawn.get(a.group)
+              const key = b.group.members[0].id + ':' + a.role
+              if (targets.has(key)) return false
+              targets.add(key)
+              return true
+            })
+            .map(([a, b]) => {
+              const start = positions.get(a.id),
+                end = positions.get(b.id)
+              const x = start.x + width,
+                y = start.y + height / 2,
+                u = end.x,
+                v = end.y + height / 2
+              const d = Math.max(55, (u - x) / 2)
+              const event = a.role === 'pub-emitter'
+              const back = u <= start.x
+              const first = !lanes.has(a.id)
+              if (back && first) lanes.set(a.id, lanes.size)
+              const lane = lanes.get(a.id) || 0
+              const baseline = floor + 58 + lane * 55
+              const offset = 38 + lane * 14
+              const path = back
+                ? `M${x} ${y} Q${x + offset} ${y} ${x + offset} ${y + 22} V${baseline - 20} Q${x + offset} ${baseline} ${x + offset - 20} ${baseline} H${u - offset + 20} Q${u - offset} ${baseline} ${u - offset} ${baseline - 20} V${v + 20} Q${u - offset} ${v} ${u} ${v}`
+                : `M${x} ${y} C${x + d} ${y},${u - d} ${v},${u} ${v}`
+              const id = routes.push({ a, b, back, event }) - 1
+              const dest = escape(href('connection', { from: a.id, to: b.id }))
+              const linkLabel = escape(a.name + ' to ' + b.name)
+              const centerX = back ? x - 285 : (x + u) / 2
+              const centerY = back ? baseline : (y + v) / 2
+              const duration = back ? 3.8 : 1.55
+              if ((!back || first) && mapLinks.length < 50)
+                captions.push(
+                  `<a class="route" data-route href="${dest}" aria-label="${linkLabel}"><g id="caption${id}" transform="translate(${centerX} ${centerY})" style="color:${color(a)}"><rect x="-65" y="${event ? -15 : -22}" width="130" height="${event ? 30 : 44}" rx="12" fill="#191919" stroke="currentColor" stroke-opacity=".38"/><text class="caption" y="${event ? 4 : -4}" fill="currentColor" text-anchor="middle" font-size="12" font-weight="600"></text>${event ? '' : '<title></title><text class="response" y="12" fill="#eee" text-anchor="middle" font-size="11.5"></text>'}</g></a>`
+                )
+              return `<g id="route${id}" style="color:${color(a)}"><a class="wire" data-route href="${dest}" aria-label="${linkLabel}"><path d="${path}" stroke="transparent" stroke-width="16" fill="none"/></a>
+<g transform="translate(0 ${event ? 0 : -6})"><path d="${path}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-dasharray="${event ? '6 5' : 'none'}" opacity=".8"/>${arrows(path, false, duration)}</g>
+${event ? '' : `<g transform="translate(0 6)"><path d="${path}" fill="none" stroke="#ddd" stroke-width="1.3" opacity=".65"/>${arrows(path, true, duration)}</g>`}
+</g>`
+            })
+            .join('') +
+          captions.join('')
+        refreshMap()
+      }
+      function transform() {
+        plane.style.transform = `translate(${pan.x}px,${pan.y}px) scale(${scale})`
+        $('zoom').textContent = Math.round(scale * 100) + '%'
+      }
+      function fit() {
+        if (!positions.size || canvas.hidden) return
+        const points = [...positions.values()]
+        const xs = points.map(p => p.x),
+          ys = points.map(p => p.y)
+        const x = Math.min(...xs) - 65,
+          y = Math.min(...ys) - (detailed ? 45 : 0)
+        const w = Math.max(...xs) + width - x + 65,
+          h =
+            Math.max(...ys) +
+            height -
+            y +
+            (routes.some(r => r.back)
+              ? 25 +
+                55 * new Set(routes.filter(r => r.back).map(r => r.a.id)).size
+              : 15)
+        scale = Math.max(
+          0.1,
+          Math.min(
+            1.15,
+            (canvas.clientWidth - 48) / w,
+            (canvas.clientHeight - 86) / h
+          )
+        )
+        pan = {
+          x: (canvas.clientWidth - w * scale) / 2 - x * scale,
+          y: (canvas.clientHeight - h * scale) / 2 - y * scale - 22,
+        }
+        transform()
+      }
+      function zoom(
+        next,
+        x = canvas.clientWidth / 2,
+        y = canvas.clientHeight / 2
+      ) {
+        const value = Math.min(2, Math.max(0.1, next))
+        pan = {
+          x: x - ((x - pan.x) * value) / scale,
+          y: y - ((y - pan.y) * value) / scale,
+        }
+        scale = value
+        transform()
+        saveMap()
+      }
+      $('plus').onclick = () => zoom(scale * 1.2)
+      $('minus').onclick = () => zoom(scale / 1.2)
+      $('zoom').onclick = () => zoom(1)
+      $('fit').onclick = () => {
+        fit()
+        saveMap()
+      }
+      new ResizeObserver(restoreCamera).observe(canvas)
 
-        config.svgWidth = SVGDimensions.svgWidth
-        config.svgHeight = SVGDimensions.svgHeight
-
-        const { svgWidth, svgHeight } = config
-        const center = d3.forceCenter(svgWidth / 2, svgHeight / 2)
-
-        simulation.force('center', center)
+      const divider = $('divider'),
+        detail = $('detail')
+      const widthKey = 'cote.monitor.detailWidth'
+      const maxWidth = () => Math.floor($('workspace').clientWidth * 0.7)
+      function resizeDetail(width) {
+        detail.style.setProperty(
+          '--detail-width',
+          Math.max(320, Math.min(maxWidth(), width)) + 'px'
+        )
+      }
+      function saveWidth() {
+        try {
+          if (detail.style.getPropertyValue('--detail-width'))
+            localStorage.setItem(widthKey, String(detail.offsetWidth))
+          else localStorage.removeItem(widthKey)
+        } catch {
+          /* The browser may disable local storage. */
+        }
+      }
+      try {
+        const saved = Number(localStorage.getItem(widthKey))
+        if (Number.isFinite(saved) && saved >= 320)
+          detail.style.setProperty('--detail-width', saved + 'px')
+      } catch {
+        /* Use the responsive default. */
+      }
+      const sizeObserver = new ResizeObserver(() => {
+        if (!divider.offsetWidth) return
+        divider.setAttribute('aria-valuemax', String(maxWidth()))
+        divider.setAttribute('aria-valuenow', String(detail.offsetWidth))
+        divider.setAttribute('aria-valuetext', detail.offsetWidth + ' pixels')
       })
+      sizeObserver.observe(detail)
+      sizeObserver.observe($('workspace'))
+      let startWidth, startX
+      divider.onpointerdown = e => {
+        if (!e.isPrimary || e.button !== 0) return
+        startWidth = detail.offsetWidth
+        startX = e.clientX
+        divider.setPointerCapture(e.pointerId)
+      }
+      divider.onpointermove = e => {
+        if (divider.hasPointerCapture(e.pointerId))
+          resizeDetail(startWidth + startX - e.clientX)
+      }
+      divider.onlostpointercapture = saveWidth
+      divider.ondblclick = () => {
+        detail.style.removeProperty('--detail-width')
+        saveWidth()
+      }
+      divider.onkeydown = e => {
+        const step = e.shiftKey ? 64 : 16
+        const widths = {
+          ArrowLeft: detail.offsetWidth + step,
+          ArrowRight: detail.offsetWidth - step,
+          Home: 320,
+          End: maxWidth(),
+        }
+        if (!Object.hasOwn(widths, e.key)) return
+        e.preventDefault()
+        resizeDetail(widths[e.key])
+        saveWidth()
+      }
+      canvas.onwheel = e => {
+        e.preventDefault()
+        const r = canvas.getBoundingClientRect()
+        zoom(
+          scale * Math.exp(-e.deltaY * 0.002),
+          e.clientX - r.left,
+          e.clientY - r.top
+        )
+      }
+      canvas.onpointerdown = e => {
+        if (e.button !== 0 || e.target.closest('a')) return
+        ignoreClick = false
+        const card = e.target.closest('.node')
+        const point = card
+          ? positions.get(services[card.dataset.index].id)
+          : pan
+        const points =
+          card && detailed
+            ? services[card.dataset.index].processGroup.members.map(n =>
+                positions.get(n.id)
+              )
+            : [point]
+        drag = {
+          x: e.clientX,
+          y: e.clientY,
+          targets: points.map(point => ({ point, origin: { ...point } })),
+          card,
+        }
+        ;(card || canvas).setPointerCapture(e.pointerId)
+      }
+      canvas.onpointermove = e => {
+        if (!drag) return
+        const dx = e.clientX - drag.x,
+          dy = e.clientY - drag.y
+        if (Math.hypot(dx, dy) < 4) return
+        drag.moved = true
+        const factor = drag.card ? scale : 1
+        for (const { point, origin } of drag.targets) {
+          point.x = origin.x + dx / factor
+          point.y = origin.y + dy / factor
+        }
+        if (drag.card) draw()
+        else transform()
+      }
+      canvas.onpointercancel = () => {
+        drag = null
+      }
+      canvas.onpointerup = e => {
+        if (drag?.moved) saveMap()
+        ignoreClick = !!drag?.moved
+        if (drag && !drag.moved && !drag.card) clearSelection()
+        drag = null
+      }
+      document.addEventListener('click', e => {
+        if (ignoreClick && e.detail && canvas.contains(e.target)) {
+          ignoreClick = false
+          return
+        }
+        const link = e.target.closest('a[data-route]')
+        if (link) {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+          e.preventDefault()
+          navigate(link.getAttribute('href'))
+          return
+        }
+        const button =
+          e.target.closest('[data-index]') ||
+          e.target.closest('#list tr')?.querySelector('[data-index]')
+        if (!button) return
+        const n = services[button.dataset.index]
+        if (
+          button.classList.contains('node') &&
+          (grouping === 'machines' || grouping === 'namespaces')
+        ) {
+          const query = new URLSearchParams(scopeQuery())
+          query.set(
+            grouping === 'machines' ? 'host' : 'namespace',
+            optionId(grouping === 'machines' ? hostOf(n) : n.namespace)
+          )
+          navigate('/map/components?' + query)
+          return
+        }
+        const overview =
+          button.classList.contains('node') && n.group.members.length > 1
+        if (selected === n.id && processOpen === overview) clearSelection()
+        else
+          change({
+            component: overview ? null : n.id,
+            group: overview ? n.process.id : null,
+          })
+        showNav()
+      })
+      $('query').oninput = () => {
+        filter()
+        writeFilter('q', $('query'))
+      }
+      const narrow = matchMedia('(max-width:850px)')
+      const rail = $('rail'),
+        sidebar = $('sidebar')
+      let collapsed = false,
+        navWidth = 240
+      try {
+        collapsed = localStorage.getItem('cote.nav.closed') === 'true'
+        navWidth = Number(localStorage.getItem('cote.nav.width')) || 240
+      } catch {}
+      function resizeNav(width) {
+        navWidth = Math.max(224, Math.min(480, width))
+        sidebar.parentElement.style.setProperty('--nav-width', navWidth + 'px')
+        rail.setAttribute('aria-valuenow', String(navWidth))
+      }
+      function showNav(open = false) {
+        const hidden = !narrow.matches && collapsed
+        sidebar.parentElement.classList.toggle('collapsed', hidden)
+        sidebar.classList.toggle('open', narrow.matches && open)
+        $('menu').setAttribute(
+          'aria-expanded',
+          String(narrow.matches ? open : !hidden)
+        )
+      }
+      function saveNav() {
+        try {
+          localStorage.setItem('cote.nav.width', String(navWidth))
+          localStorage.setItem('cote.nav.closed', String(collapsed))
+        } catch {}
+      }
+      resizeNav(navWidth)
+      showNav()
+      narrow.onchange = () => showNav()
+      $('menu').onclick = () => {
+        if (!narrow.matches) collapsed = !collapsed
+        showNav(!sidebar.classList.contains('open'))
+        saveNav()
+      }
+      rail.onpointerdown = e => {
+        if (e.isPrimary && e.button === 0) rail.setPointerCapture(e.pointerId)
+      }
+      rail.onpointermove = e => {
+        if (rail.hasPointerCapture(e.pointerId)) resizeNav(e.clientX)
+      }
+      rail.onlostpointercapture = saveNav
+      rail.ondblclick = () => {
+        resizeNav(240)
+        saveNav()
+      }
+      rail.onkeydown = e => {
+        const widths = {
+          ArrowLeft: navWidth - 16,
+          ArrowRight: navWidth + 16,
+          Home: 224,
+          End: 480,
+        }
+        if (!Object.hasOwn(widths, e.key)) return
+        e.preventDefault()
+        resizeNav(widths[e.key])
+        saveNav()
+      }
+
+      document.onkeydown = e => {
+        if (e.key === 'Escape') {
+          clearSelection()
+          showNav()
+        }
+      }
+      const reports = new Map(),
+        samples = []
+      let mode = 'map',
+        stream = [],
+        activeTime = 0
+      function nameFor(id) {
+        const node = services.find(n => n.id === id)
+        if (!node) return id
+        if (node.actor) return node.name + ' · Actor · ' + id.slice(0, 6)
+        return services.some(n => n !== node && n.name === node.name)
+          ? node.name + ' · ' + id.slice(0, 6)
+          : node.name
+      }
+      function liveReport(id) {
+        const report = reports.get(id)
+        return report && activeTime - report.at < 3500 ? report : null
+      }
+      function visibility(n) {
+        const report = liveReport(n.id)
+        const others = services.filter(s => s !== n)
+        const seen = others.filter(s => report?.visible.includes(s.id))
+        const by = others.filter(s => liveReport(s.id)?.visible.includes(n.id))
+        const unknown = others.filter(s => !liveReport(s.id))
+        return { report, seen, by, unknown }
+      }
+      function directions(n) {
+        const { report, seen, by, unknown } = visibility(n)
+        return `<div><h2>Sees · ${report ? seen.length : 'Unknown'}</h2>${seen.map(item).join('')}</div><div><h2>Seen by · ${by.length}</h2>${by.map(item).join('')}${unknown.length ? `<small>${unknown.length} missing reports</small>` : ''}</div>`
+      }
+      function renderHosts(matches) {
+        const params = new URLSearchParams(location.search)
+        const hostName = params.get('host')
+        const pid = params.get('process')
+
+        const hosts = new Map()
+        for (const n of matches) {
+          const host = n.process?.host?.name || 'Unknown host'
+          if ((hostName && hostName !== host) || (pid && pid !== n.process?.id))
+            continue
+          if (!hosts.has(host)) hosts.set(host, new Map())
+          const processes = hosts.get(host)
+          const id = n.process?.id || n.id
+          if (!processes.has(id)) processes.set(id, [])
+          processes.get(id).push(n)
+        }
+        $('hosts').innerHTML =
+          [...hosts]
+            .map(
+              ([host, processes]) =>
+                `<article><h2>${jump([...processes.values()][0][0], 'hosts', host)} · ${processes.size} ${processes.size === 1 ? 'process' : 'processes'}</h2><table><thead><tr><th>Process</th><th>Components</th><th>Explore</th></tr></thead><tbody>${[...processes].map(([id, members]) => `<tr><td>${jump(members[0], 'process', members[0].process?.name)}<small>${escape(id)}</small></td><td>${members.map(n => `<div data-row="${n.index}">${item(n)}</div>`).join('')}</td><td>${jump(members[0], 'map', 'Map')}</td></tr>`).join('')}</tbody></table></article>`
+            )
+            .join('') || '<p>No matching hosts</p>'
+        if (hostName || pid)
+          $('hosts').insertAdjacentHTML(
+            'afterbegin',
+            `<div class="crumb">${anchor('/hosts', 'All hosts')} ${pid && hostName ? ' / ' + anchor(href('hosts', { host: hostName }), hostName) : ''}</div>`
+          )
+      }
+      function renderDiscovery() {
+        const header = services
+          .map(
+            n =>
+              `<th><button data-index="${n.index}" title="${escape(n.name)}">${n.index + 1}</button></th>`
+          )
+          .join('')
+        const body = services
+          .map(n => {
+            const { report, seen, by } = visibility(n)
+            const ids = new Set(seen)
+            const cells = services
+              .map(peer => {
+                if (peer === n) return '<td>·</td>'
+                const state = !report
+                  ? 'unknown'
+                  : ids.has(peer)
+                    ? 'seen'
+                    : 'missing'
+                const hint = escape(n.name + ' → ' + peer.name + ' · ' + state)
+                return `<td><button class="cell ${state}" aria-label="${hint}" title="${hint}" data-index="${peer.index}">${{ unknown: '?', seen: '✓', missing: '×' }[state]}</button></td>`
+              })
+              .join('')
+            return `<tr data-row="${n.index}"><td>${n.index + 1} · ${serviceLink(n.id)}</td>${cells}<td>${report ? seen.length : '?'}</td><td>${by.length}</td></tr>`
+          })
+          .join('')
+        const html = `<p class="muted">Read across to see which components each row discovers. Read down to see who discovers it. &nbsp; ✓ Seen &nbsp; × Missing &nbsp; ? Unknown</p><table><thead><tr><th>Observer → Target</th>${header}<th>Sees</th><th>Seen by</th></tr></thead><tbody>${body}</tbody></table>`
+        if ($('discovery').innerHTML !== html) $('discovery').innerHTML = html
+      }
+      function receive(report) {
+        if (paused) return
+        const at = Date.now()
+        insights.ingest(report)
+        const { rows, ...metrics } = report
+        reports.set(report.id, {
+          ...metrics,
+          at,
+          topics: rows
+            .filter(r => r.kind === 'received' || r.kind === 'event')
+            .map(r => r.operation),
+        })
+        samples.push({
+          source: report.id,
+          at,
+          peers: report.peers,
+          events: report.events,
+          dropped: report.dropped,
+        })
+        if (rows.length)
+          stream = rows
+            .map(row => ({ ...row, source: report.id }))
+            .concat(stream)
+            .sort((a, b) => b.time - a.time)
+            .slice(0, 200)
+      }
+      function tick(force = false) {
+        if (paused && !force) return
+        if (!paused) activeTime = Date.now()
+        while (samples.length && samples[0].at < activeTime - 10000)
+          samples.shift()
+        for (const [id, r] of reports)
+          if (activeTime - r.at > 15000) reports.delete(id)
+        const pools = new Map()
+        function worker(source, id) {
+          if (!pools.has(source)) pools.set(source, new Map())
+          const totals = pools.get(source)
+          if (!totals.has(id))
+            totals.set(id, {
+              requests: 0,
+              replies: 0,
+              pending: 0,
+              errors: 0,
+              timeouts: 0,
+              elapsed: 0,
+            })
+          return totals.get(id)
+        }
+        for (const [a, b] of links) if (a.role === 'req') worker(a.id, b.id)
+        let events = 0,
+          requests = 0,
+          replies = 0,
+          pending = 0,
+          dropped = 0
+        for (const sample of samples) {
+          events += sample.events
+          dropped += sample.dropped
+          for (const [id, c] of Object.entries(sample.peers)) {
+            const sum = worker(sample.source, id)
+            requests += c.requests
+            replies += c.replies
+            for (const k of [
+              'requests',
+              'replies',
+              'errors',
+              'timeouts',
+              'elapsed',
+            ])
+              sum[k] += c[k]
+          }
+        }
+        for (const id of reports.keys()) {
+          const report = liveReport(id)
+          if (!report) continue
+          for (const [key, c] of Object.entries(report.peers)) {
+            worker(id, key).pending += c.pending
+            pending += c.pending
+          }
+        }
+        const seconds = samples.length
+          ? Math.min(
+              10,
+              Math.max(1, Math.floor((activeTime - samples[0].at) / 1000) + 1)
+            )
+          : 1
+        const rate = count =>
+          coverage && samples.length ? (count / seconds).toFixed(1) : '—'
+        const coverage = services.filter(n => liveReport(n.id)).length
+        $('rates').innerHTML =
+          `<span><b>${rate(requests)}</b> req/s</span><span><b>${rate(replies)}</b> replies/s</span><span><b>${rate(events)}</b> events/s</span><span><b>${coverage ? pending : '—'}</b> pending</span><span class="spacer"></span><small>${coverage}/${services.length} reporting · ${seconds}s window</small>`
+        lastPools = pools
+        insights.updateStates()
+        insights.render()
+        if (mode === 'map' || selected) refreshMap()
+        if (mode === 'activity') {
+          renderDistribution(pools)
+          $('dropped').textContent = dropped
+            ? `${dropped} rows omitted from feed in this window`
+            : 'Latest 200 messages'
+          renderStream()
+        }
+        if (mode === 'discovery') renderDiscovery()
+        const current = services.find(n => n.id === selected)
+        if (current && !processOpen) {
+          showStrategy(current)
+          const html = directions(current)
+          if ($('directions').innerHTML !== html)
+            $('directions').innerHTML = html
+        }
+      }
+      function renderDistribution(pools) {
+        const table = $('balance').querySelector('table')
+        const groups = [...pools]
+          .filter(([, peers]) => peers.size)
+          .sort(
+            (a, b) =>
+              b[1].size - a[1].size ||
+              nameFor(a[0]).localeCompare(nameFor(b[0]))
+          )
+          .map(([source, peers]) => {
+            const total = [...peers.values()].reduce(
+              (sum, c) => sum + c.requests,
+              0
+            )
+            const namespace =
+              services.find(n => n.id === source)?.namespace || 'default'
+            const strategy = reports.get(source)?.strategy
+            const label = `<th scope="rowgroup" rowspan="${peers.size}">${serviceLink(source)}
+              <small>${escape(namespace)}${strategy ? ' · ' + escape(strategy) : ''}</small></th>`
+            const routes = [...peers]
+              .sort(([a], [b]) => nameFor(a).localeCompare(nameFor(b)))
+              .map(([id, c], index) => {
+                const share = total ? Math.round((c.requests * 100) / total) : 0
+                const latency = c.replies
+                  ? Math.round(c.elapsed / c.replies) + ' ms'
+                  : '—'
+                return `<tr>${index ? '' : label}
+                  <td class="destination" title="${escape(id)}">${serviceLink(id)}</td>
+                  <td><div class="row"><div class="bar"><div style="width:${share}%"></div></div>${total ? share + '%' : '—'}</div></td>
+                  <td>${c.requests}</td><td>${c.replies}</td><td>${latency}</td>
+                  <td>${c.pending}</td><td>${c.errors}</td><td>${c.timeouts}</td></tr>`
+              })
+              .join('')
+            return `<tbody>${routes}</tbody>`
+          })
+          .join('')
+        while (table.tBodies.length) table.tBodies[0].remove()
+        table.insertAdjacentHTML(
+          'beforeend',
+          groups ||
+            '<tbody><tr><td colspan="9">Waiting for requests…</td></tr></tbody>'
+        )
+      }
+      function topicPeers(node, row) {
+        if (!node || !['event', 'received'].includes(row.kind)) return []
+        const opposite = row.kind === 'event' ? 'received' : 'event'
+        return node.peers.filter(peer =>
+          reports.get(peer.id)?.operations?.[opposite]?.includes(row.operation)
+        )
+      }
+      function activityRoute(row, matches) {
+        const route = routeEndpoints(row, matches)
+        const subset = row.responderSubset || row.requestedSubset
+        if (!subset) return route
+        const title = row.responderSubset
+          ? row.requestedSubset
+            ? 'Directed to'
+            : 'Subset'
+          : 'Requested subset'
+        return (
+          route +
+          `<small class="destination">${title} · ${anchor(href('list', { subset: optionId(subset) }), subset)}</small>`
+        )
+      }
+      function routeEndpoints(row, matches) {
+        const source = serviceLink(row.source)
+        if (row.publisher) return serviceLink(row.publisher) + ' → ' + source
+        if (row.peer) {
+          const peer = serviceLink(row.peer)
+          return row.kind === 'reply'
+            ? peer + ' → ' + source
+            : source + ' → ' + peer
+        }
+        if (!matches.length) return source
+        const publishing = row.kind === 'event'
+        const names = matches.map(n => nameFor(n.id)).join(', ')
+        const role = publishing ? 'subscriber' : 'publisher'
+        const label =
+          matches.length <= 2
+            ? matches.map(n => n.name).join(', ')
+            : matches.length + ' matching ' + role + 's'
+        const hint = `<span class="candidate" title="Observed ${role}s for this topic: ${escape(names)}. This delivery is unconfirmed.">${escape(label)} ?</span>`
+        return publishing ? source + ' ⇢ ' + hint : hint + ' ⇢ ' + source
+      }
+      function renderStream() {
+        const query = $('match').value.trim().toLowerCase()
+        const nodes = new Map(services.map(n => [n.id, n]))
+        const rows = stream
+          .filter(r => !$('kind').value || $('kind').value === r.kind)
+          .map(row => {
+            const node = nodes.get(row.source)
+            return { row, node, matches: topicPeers(node, row) }
+          })
+          .filter(
+            ({ row: r, node, matches }) =>
+              !query ||
+              [
+                r.operation,
+                r.traceId,
+                r.requestId,
+                r.source,
+                r.peer,
+                nameFor(r.source),
+                nameFor(r.peer),
+                r.requestedSubset,
+                r.responderSubset,
+                node?.environment,
+                node?.serviceKey,
+                node?.namespace,
+                node?.process?.name,
+                node?.process?.host?.name,
+                ...matches.map(n => n.name),
+              ]
+                .join(' ')
+                .toLowerCase()
+                .includes(query)
+          )
+        $('feed').innerHTML =
+          rows
+            .map(({ row, node, matches }) => {
+              const route = activityRoute(row, matches)
+              const namespace = node
+                ? anchor(
+                    '/map/components?namespace=' +
+                      encodeURIComponent(optionId(node.namespace)),
+                    namespaceOf(node)
+                  )
+                : '—'
+              const process = node?.process
+                ? jump(node, 'process', node.process.name)
+                : '—'
+              const payload =
+                row.payload === undefined
+                  ? ''
+                  : `<details><summary>Payload</summary><pre>${escape(row.payload)}</pre></details>`
+              return `<tr><td>${new Date(row.time).toISOString().slice(11, 23)}</td><td><span class="kind ${escape(row.kind)}">${escape(row.kind)}</span></td><td>${anchor(href('activity', { match: row.operation }), row.operation)}${payload}</td><td>${route}</td><td>${namespace}</td><td>${process}</td><td>${insights.traceLink(row.traceId)}</td><td>${row.requestId ? anchor(href('activity', { match: row.requestId }), row.requestId) : '—'}</td><td>${row.ms === undefined ? '—' : Number(row.ms) + ' ms'}</td></tr>`
+            })
+            .join('') ||
+          '<tr><td colspan="9">No matching activity yet</td></tr>'
+      }
+      $('match').oninput = () => {
+        renderStream()
+        writeFilter('match', $('match'))
+      }
+      $('kind').onchange = () => change({ kind: $('kind').value })
+      $('feed').onclick = e => {
+        if (e.target.closest('summary') && !paused) $('pause').click()
+      }
+      function view(next) {
+        mode = next
+        showNav()
+        $('items').hidden = mode !== 'map'
+        $('rates').hidden = !['map', 'activity'].includes(mode)
+        $('query').parentElement.hidden = !['map', 'list', 'hosts'].includes(
+          mode
+        )
+        const labels = {
+          map: 'Service map',
+          metrics: 'Metrics',
+          traces: 'Traces',
+          errors: 'Errors',
+          lifecycle: 'Lifecycle',
+          clientsPage: 'Clients',
+          connection: 'Connection',
+          hosts: 'Hosts',
+          list: 'Services',
+          activity: 'Traffic',
+          discovery: 'Discovery',
+        }
+        $('scope').hidden = mode !== 'map' && mode !== 'list'
+        $('heading').textContent = labels[mode]
+        for (const key of Object.keys(labels)) {
+          $(key + 'View')?.setAttribute('aria-pressed', String(key === mode))
+          if (key !== 'map') $(key).hidden = key !== mode
+        }
+        for (const el of [canvas, $('controls'), $('legend'), $('granularity')])
+          el.hidden = mode !== 'map'
+        $('empty').hidden = mode !== 'map' || !!services.length
+        inspect(null)
+        tick(true)
+      }
+      for (const key of [
+        'map',
+        'list',
+        'activity',
+        'discovery',
+        'hosts',
+        'metrics',
+        'traces',
+        'errors',
+        'lifecycle',
+        'clientsPage',
+      ])
+        $(key + 'View').onclick = () => navigate(href(key))
+      function status() {
+        const live =
+          connected && !paused && lastTime && Date.now() - lastTime < 15000
+        $('status').classList.toggle('live', !!live)
+        $('status').textContent = paused
+          ? 'Paused'
+          : !connected
+            ? 'Reconnecting'
+            : live
+              ? 'Live'
+              : lastTime
+                ? 'Stale'
+                : 'Connecting'
+        $('pause').innerHTML = paused
+          ? icon('play') + 'Resume'
+          : icon('pause') + 'Pause'
+        $('updated').textContent = lastTime
+          ? 'Updated ' + new Date(lastTime).toLocaleTimeString('en-GB')
+          : ''
+      }
+      $('pause').onclick = () => {
+        paused = !paused
+        refreshMap()
+        if (!paused) tick()
+        if (!paused && latest) {
+          lastTime = latest.time
+          update(latest.data)
+        }
+        status()
+      }
+      const pages = {
+        metrics: '/metrics',
+        traces: '/traces',
+        errors: '/errors',
+        lifecycle: '/lifecycle',
+        clientsPage: '/clients',
+        connection: '/connection',
+        list: '/services',
+        activity: '/traffic',
+        hosts: '/hosts',
+        discovery: '/discovery',
+      }
+      function href(page, params = {}) {
+        const path =
+          page === 'map'
+            ? detailed
+              ? '/map/components'
+              : '/map/processes'
+            : pages[page]
+        const search = new URLSearchParams()
+        for (const [key, value] of Object.entries(params))
+          if (value) search.set(key, value)
+        return path + (search.size ? '?' + search : '')
+      }
+      function navigate(dest) {
+        if (dest === location.pathname + location.search) return
+        history.pushState(null, '', dest)
+        restoreLocation()
+      }
+      function changed(values) {
+        const params = new URLSearchParams(location.search)
+        for (const [key, value] of Object.entries(values)) {
+          if (value) params.set(key, value)
+          else params.delete(key)
+        }
+        return location.pathname + (params.size ? '?' + params : '')
+      }
+      function change(values) {
+        navigate(changed(values))
+      }
+      function clearSelection() {
+        change({ component: null, group: null })
+      }
+      function writeFilter(key, input) {
+        const dest = changed({ [key]: input.value })
+        if (input.dataset.editing) history.replaceState(null, '', dest)
+        else history.pushState(null, '', dest)
+        input.dataset.editing = 'true'
+      }
+      for (const input of [$('query'), $('match')])
+        input.onblur = () => delete input.dataset.editing
+      function restoreSelection() {
+        const params = new URLSearchParams(location.search)
+        const id = params.get('component'),
+          group = params.get('group')
+        const n = services.find(s =>
+          id ? s.id === id : group && s.process?.id === group
+        )
+        if (n) {
+          inspect(n.id, !!group && !id)
+          if (mode === 'discovery') renderDiscovery()
+          const row = $(mode)?.querySelector(`[data-row="${n.index}"]`)
+          row?.scrollIntoView({ block: 'nearest' })
+        } else if (id || group) {
+          inspect(null)
+          $('detail').hidden = false
+          $('detail').innerHTML =
+            `<div class="row"><h2>${signature ? 'Instance unavailable' : 'Waiting for discovery…'}</h2><button id="close" aria-label="Close details">${icon('close')}</button></div><p class="muted">${escape(id || group)}</p>`
+          $('close').onclick = clearSelection
+        }
+      }
+      function restoreLocation() {
+        const params = new URLSearchParams(location.search)
+        const next =
+          Object.keys(pages).find(key => pages[key] === location.pathname) ||
+          'map'
+        $('query').value = params.get('q') || ''
+        $('match').value = params.get('match') || ''
+        $('kind').value = params.get('kind') || ''
+        if ($('kind').selectedIndex < 0) $('kind').selectedIndex = 0
+        for (const input of [$('query'), $('match')])
+          delete input.dataset.editing
+        if (next === 'map') {
+          const returning = mode !== 'map'
+          mode = next
+          if (returning) mapKey = ''
+          setMap()
+        }
+        view(next)
+        filter()
+        restoreSelection()
+        $('detail').scrollTop = 0
+        document.title = $('heading').textContent + ' · cote'
+      }
+      window.addEventListener('popstate', restoreLocation)
+      if (location.pathname === '/')
+        history.replaceState(null, '', '/map/processes' + location.search)
+      restoreLocation()
+      const socket = io('/monitoring')
+      insights.attach(socket)
+      socket.on('telemetry', receive)
+      setInterval(tick, 1000)
+      socket.on('connect', () => {
+        connected = true
+        status()
+      })
+      socket.on('disconnect', () => {
+        connected = false
+        status()
+      })
+      socket.on('statusUpdate', data => {
+        latest = { data, time: Date.now() }
+        if (!paused) {
+          lastTime = latest.time
+          update(data)
+          status()
+        }
+      })
+      setInterval(status, 5000)
     </script>
   </body>
 </html>

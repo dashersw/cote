@@ -315,6 +315,46 @@ test.serial(
 )
 
 test.serial(
+  'retired local responders cannot supply new or cached routes',
+  async t => {
+    const server = worker(t.title, 'old')
+    server.on('version', async () => 'old')
+    const client = new cote.Requester({
+      name: 'lazy',
+      key: t.title,
+      routeByType: true,
+      lazy: true,
+    })
+    await until('route discovered', () => client.routes.size > 0)
+    const [route] = client.routes.values()
+    server.close()
+    client.demand.set('version', 1)
+    client.connectRoute(route)
+    t.falsy(route.connecting)
+    await cote.drain({ timeout: 3000 })
+
+    const next = new cote.Requester({
+      name: 'new',
+      key: t.title,
+      routeByType: true,
+    })
+    next.discovery.broadcast.emit(
+      'hello',
+      route.node,
+      {
+        event: 'hello',
+        pid: route.node.processId,
+        iid: route.node.id,
+        hostName: route.node.hostName,
+      },
+      { address: route.node.address, port: route.node.port }
+    )
+    t.false(next.routes.has(route.node.id))
+    t.false(route.node.id in next.discovery.nodes)
+  }
+)
+
+test.serial(
   'repeated default actor restarts isolate four generations of 64 concurrent requests',
   async t => {
     for (const generation of ids(4)) {

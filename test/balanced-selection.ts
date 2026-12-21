@@ -1,3 +1,4 @@
+import { until } from './helpers/requests'
 import test from 'ava'
 import { Socket } from 'node:net'
 import sinon from 'sinon'
@@ -168,5 +169,73 @@ test.serial(
     }
     t.true(counts[0] > 4 * counts[1])
     t.true(counts[1] > 10)
+  }
+)
+
+for (const reason of ['route miss', 'drain']) {
+  test.serial(
+    'audit regression time balancing removes a rejected attempt on ' + reason,
+    async t => {
+      const options = {
+        name: t.title,
+        key: t.title,
+        routeByType: true,
+        timeout: 3000,
+      }
+      const services = [
+        new cote.Responder({ ...options }),
+        new cote.Responder({ ...options }),
+      ]
+      const handle = async () => 42
+      for (const service of services) service.on('work', handle)
+      const client = new TimeBalancedRequester({ ...options })
+      t.teardown(() => {
+        client.close()
+        for (const service of services) service.close()
+      })
+      await until(
+        'two eligible responders',
+        () =>
+          client.sock.socks.filter(p => p.id && p.matches?.('work')).length ===
+          2
+      )
+      const [first, second] = client.sock.socks
+      const retiring = services.find(s => s.discovery!.me.id === first.id)!
+      // Dispatch before the requester receives the updated advertisement or drain notice.
+      if (reason === 'drain') retiring.beginDrain()
+      else retiring.off('work', handle)
+      t.is(await client.send({ type: 'work' }), 42)
+      t.is(client.pending, 0)
+      t.deepEqual(first.samples, [])
+      t.is(second.samples!.length, 1)
+      t.truthy(second.samples![0].end)
+      client.selectSocket([first, second])
+      t.is(first.average, 0)
+    }
+  )
+}
+
+test.serial(
+  'audit regression late and out-of-order rejections preserve other samples',
+  t => {
+    const clock = sinon.useFakeTimers({ now: 100, toFake: ['Date'] })
+    t.teardown(() => clock.restore())
+    const client = new TimeBalancedRequester({ name: t.title })
+    t.teardown(() => client.close())
+    const peer = client.selectSocket([new Socket()])
+    const expired = client.trackResponse(peer)
+    clock.tick(client.CALCULATION_TIMEOUT + 1)
+    client.selectSocket([peer])
+    const declined = client.trackResponse(peer)
+    const completed = client.trackResponse(peer)
+    clock.tick(5)
+    completed([])
+    clock.tick(20)
+    expired([], true)
+    declined([], true)
+    clock.tick(10)
+    client.selectSocket([peer])
+    t.is(peer.samples!.length, 1)
+    t.is(peer.average, 5)
   }
 )

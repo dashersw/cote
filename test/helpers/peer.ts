@@ -1,4 +1,4 @@
-import type { PeerNode } from '../../src/types'
+import type { PeerNode } from '../../src/components/discovery'
 
 export default function peer(id: string): PeerNode {
   return {

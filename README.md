@@ -108,6 +108,7 @@ for anything related to cote.
 - **Auto-discovery:** Services discover each other without a central bookkeeper
 - **Fault-tolerant:** Don't lose any requests when a service is down
 - **Scalable:** Horizontally scale to any number of machines
+- **[Directed requests](#directed-requests-with-subsets)** let each call choose a group of responders while cote balances traffic within that group.
 - **Performant:** Process thousands of messages per second
 - **Humanized API:** Extremely simple to get started with a reasonable API!
 
@@ -151,9 +152,12 @@ via Docker and can scale to multiple machines.
 1. [Components Reference](#components-reference)
     1. [Simple request API](#simple-request-api)
     1. [Requester](#requester)
+        1. [Directed requests with subsets](#directed-requests-with-subsets)
     1. [Responder](#responder)
     1. [Publisher](#publisher)
+        1. [When to use multiple publishers](#when-to-use-multiple-publishers)
     1. [Subscriber](#subscriber)
+        1. [Receiving events from multiple publishers](#receiving-events-from-multiple-publishers)
     1. [Sockend](#sockend)
     1. [Monitor](#monitor)
     1. [Monitoring Tool](#monitoring-tool)
@@ -629,6 +633,19 @@ cote.send('sum', { a: 2, b: 3 }).then(result => {
 It returns a Promise unless you supply a callback as the last argument.
 Handlers can return a Promise or call `reply(error, result)`.
 
+When both services support error replies, rejecting with an `Error` or calling
+`reply(error)` delivers an `Error` to the caller. The original `name`, `message`,
+`code` and JSON-safe enumerable data fields survive the trip. Check `name`
+or `code` for custom errors. The caller does not need the remote subclass.
+String and plain object rejections keep their original format. With an older
+peer, errors retain the legacy JSON representation, which can be `{}`.
+
+Only send messages and fields that callers may see. Remote stacks are omitted
+by default. For local debugging, start the responding service with
+`COTE_SEND_ERROR_STACK=true node service.js`. This can expose server paths.
+An explicit `sendErrorStack` option takes precedence over the environment.
+Causes, accessors on custom fields and circular fields are omitted.
+
 Use `cote.create(options, discoveryOptions)` for independent instances.
 They share the global environment set by `COTE_ENV` or
 `require('cote')({ environment: 'production' })`. Set different keys or
@@ -690,10 +707,16 @@ Actors interoperate with standalone Publishers and Subscribers. Reading
 reach connected subscribers. An immediate first publish can be lost during
 discovery. Use `send` when you need confirmation.
 
+An Actor reuses one Publisher across topics. See [when to use multiple
+publishers](#when-to-use-multiple-publishers) and [how a Subscriber receives
+events from all of them](#receiving-events-from-multiple-publishers).
+
 With an existing Socket.IO server `io`, call `payments.sockend(io)` to
 connect the billing namespace. Clients on `/billing` can request `balance`
 and receive `paid`. List public requests in `respondsTo` and public events
-in `broadcasts`. Actor events are private to the service network by default.
+in `broadcasts`. Actors follow the same rules as standalone Publishers.
+Omitting `broadcasts` or setting it to `undefined` forwards all events to
+matching Sockend clients. Use `broadcasts: []` for service-only events.
 The returned [Sockend](#sockend) supports request transforms. Closing the
 instance detaches the bridge and leaves your Socket.IO server running.
 
@@ -705,6 +728,31 @@ the Requester and each Responder. This leaves Sockend's `respondsTo` unchanged.
 An opted-in Requester falls back to connected responders without handler
 metadata when no advertised handler matches. During a rolling upgrade, use
 separate keys if older peers cannot handle all types.
+
+#### Directed requests with subsets
+
+Give each Responder a `subset` and send `__subset` to target that group.
+For example, route a stock check to any warehouse in the west.
+
+```js
+const cote = require('cote');
+const west = new cote.Responder({ name: 'Warehouse A', key: 'stock', subset: 'west' });
+west.on('check', async ({ sku }) => ({ sku, available: true }));
+
+const stock = new cote.Requester({ name: 'Checkout', key: 'stock' });
+stock.send({ type: 'check', sku: 'A42', __subset: 'west', __timeout: 2000 })
+    .then(console.log)
+    .catch(console.error);
+```
+
+A nonempty `__subset` restricts selection before balancing. If no eligible
+warehouse matches, the request waits for one until its timeout. It never
+falls back to another subset. Omit `__subset` to allow every eligible
+warehouse, including those with a subset. The handler receives the message
+without the routing field. The same rules apply to `PendingBalancedRequester`
+and `TimeBalancedRequester`. See [how to choose a warehouse per call](docs/requests.md#directed-requests-with-subsets) with the simple request API.
+
+#### Round-robin requests
 
 Example:
 
@@ -935,6 +983,27 @@ setInterval(function() {
 }, 3000);
 ```
 
+#### When to use multiple publishers
+
+One Publisher can send as many event types as you need. For example, a billing
+service can publish both `paid` and `refunded` through the same Actor.
+
+Create separate publishers when services produce events independently, need
+different [keys](#keys) or [namespaces](#namespaces), or have different
+lifetimes. Each Actor can also declare its own public events for
+[Sockend](#sockend) in `broadcasts`.
+
+| Publisher | Key | Namespace | Does a Subscriber on `shop` / `billing` connect? |
+|---|---|---|---|
+| Checkout | `shop` | `billing` | Yes |
+| Renewals | `shop` | `billing` | Yes |
+| Inventory | `shop` | `stock` | No, different namespace |
+| Sandbox | `test` | `billing` | No, different key |
+
+This assumes all four publishers are discoverable in the same environment.
+The component name identifies the service in logs and the monitor. It does
+not select which publishers a Subscriber connects to.
+
 ### Subscriber
 
 `Subscriber` subscribes to events emitted from a `Publisher`.
@@ -955,6 +1024,52 @@ randomSubscriber.on('randomUpdate', (req) => {
     console.log('notified of ', req);
 });
 ```
+
+#### Receiving events from multiple publishers
+
+A Subscriber connects to **every discovered Publisher with the same key and
+namespace**. The same rule applies to Actors and standalone components.
+The key and namespace determine which connections to open. Topics determine
+which events your handler receives over those connections.
+
+In this example, Checkout and Renewals both publish `paid`. Run the three
+Actors together in an isolated demo so Receipts is the only subscriber.
+
+```js
+const cote = require('cote')
+const scope = { key: 'shop', namespace: 'billing' }
+const receipts = cote.create({ ...scope, name: 'Receipts' })
+const checkout = cote.create({ ...scope, name: 'Checkout' })
+const renewals = cote.create({ ...scope, name: 'Renewals' })
+
+receipts.subscribe('paid', ({ source, orderId }) => {
+  console.log(source, orderId)
+})
+
+// Start each Publisher and wait for its subscriber before sending.
+checkout.publisher.sock.sock.once('connect', () => {
+  checkout.publish('paid', { source: 'Checkout', orderId: 'A42' })
+})
+renewals.publisher.sock.sock.once('connect', () => {
+  renewals.publish('paid', { source: 'Renewals', orderId: 'B17' })
+})
+```
+
+Receipts prints `Checkout A42` and `Renewals B17` in either order. The
+publishers supply `source` in the payload. Adding a second connected
+subscriber for `paid` gives it both events too.
+
+- **Duplicate events.** If both publishers send the same payment, each
+  connected subscriber can process it twice. cote does not deduplicate
+  events. Include a stable event ID and make the handler idempotent when
+  duplicate processing matters.
+- **Late subscribers.** Events sent before a subscriber connects are not
+  replayed. The first connection in the example says nothing about whether
+  other subscribers are ready.
+- **One worker per request.** Use [`send` and `on`](#simple-request-api)
+  to route a request to one eligible responder and get a reply.
+
+See also [typed event contracts](docs/typescript.md#sharing-an-event-contract-across-publishers).
 
 ### Sockend
 
@@ -1052,7 +1167,14 @@ const randomResponder = new Responder({
     							  // can respond to.
 });
 ```
-To connect publisher and sockend, you need to add `broadcasts:` parameter to your options
+For both Publishers and Actors, `broadcasts` controls which events Sockend
+forwards to Socket.IO clients. It does not restrict service subscribers.
+
+| `broadcasts` | Events forwarded by Sockend |
+| --- | --- |
+| Omitted or `undefined` | All events |
+| `[]` | No events |
+| `['update1', 'update2']` | Only the two listed events |
 
 ```js
 let randomPublisher = new Publisher({
@@ -1060,6 +1182,17 @@ let randomPublisher = new Publisher({
     broadcasts: ['update1', 'update2'],
 });
 ```
+
+Socket.IO 3 and 4 reserve `connect`, `connect_error`, `disconnect`,
+`disconnecting`, `newListener` and `removeListener`. Sockend skips these
+outgoing event names for both broadcasts and rooms. Backend subscribers
+still receive the original publications. Use a name such as `device.connected`
+if web clients also need the event.
+
+Standalone Sockend shares a Requester within a namespace. Give replicas the
+same `respondsTo` list. Use separate keys or namespaces to isolate services
+with different public operations. An Actor bridge checks each responder's
+`respondsTo` before dispatching.
 
 If your socket is connected to a namespace, you need to add the same namespace to the components that you want to expose.
 Even though socket.io are prefixed with `/`, with sockend you need to omit `/`.
@@ -1107,10 +1240,153 @@ daemons.
 
 ### Monitoring Tool
 
-cote also has an infant of a monitoring tool that displays the cote ecosystem
-running in your environment in a nice graph. Run `examples/monitoring-tool.js`
-and navigate to `http://localhost:5555` in your browser to see your cote network
-graph in action.
+Run `node examples/monitoring-tool.js` in a separate process and open
+[localhost:5555](http://localhost:5555). From an installed package, start
+the monitor with `new cote.MonitoringTool(5555)`.
+
+The map shows connections between services. Solid lines connect requesters
+to responders. Dashed lines connect publishers to subscribers. Select a
+service to see its host, process and connected peers. Search by service name,
+role, process or host, or switch to the list for a larger deployment.
+
+The map refreshes every five seconds. **Discovery** shows which services
+each node sees and which nodes see it. These are discovery snapshots.
+A discovered service may have no open connection. A missing or stale report
+shows up as unknown.
+
+**Traffic** updates every second. It shows requests, replies and published
+events per second over the last ten seconds, plus outstanding calls. Select a
+request ID in the feed to filter the live window to that request and its reply. The load table groups dispatch attempts by responder ID, including
+retries, and shows mean reply latency, errors and timeouts. An event counts
+once at publication, regardless of how many subscribers receive it.
+
+When a responder declines a request before execution because it is draining
+or a handler disappeared, TimeBalancedRequester removes that attempt from
+its pending count and latency average. The retry has its own measurement.
+
+Run one of these demos from a built checkout. Each uses three workers with
+different response times. Open the URL printed in your terminal.
+
+```sh
+node examples/monitor-traffic.js round
+node examples/monitor-traffic.js pending
+node examples/monitor-traffic.js time
+```
+
+For a three-hop checkout, run `node examples/monitor-traffic.js network`
+and open [the monitor](http://localhost:5592/). A Storefront Actor sends
+orders to Checkout, which calls Inventory and Payments in separate
+namespaces. Inventory balances requests across two warehouses. Payments
+calls Bank and publishes `payment.captured` to the Ledger and Receipts Actors.
+
+Open the [web checkout](http://127.0.0.1:5593/) and place a test order.
+Sockend forwards it over `/store`. Ledger and Receipts publish
+`ledger.posted` and `receipt.sent` back to Checkout's audit Actor and the
+browser via `/audit`. Each [process directory](examples/monitor-network/hosts/localhost)
+contains its entry point and component implementations.
+
+In **Map**, switch between **Processes** and **Components**. Each dashed
+outline shows a process command and short ID. Drag any card to move the
+whole process. Green arrows show requests and white arrows show replies.
+Amber arrows indicate recent publications and matching subscriber topics.
+These are sampled activity indicators. Matching topics alone cannot prove
+which publisher delivered a specific message. Select Sockend to see
+anonymous connections per namespace, including up to 20 labels each.
+One browser can have several connections.
+
+Select a connection to inspect its traffic and latency. Group the map by
+namespace or host, then select a group to view its components. The browser
+remembers card positions, zoom and pan for each grouping and filter.
+Run `node examples/monitor-network/fleet.js` to explore a
+[60-component network](http://localhost:5594/map/components).
+
+Run `node examples/monitor-traffic.js network --chaos` to test
+[warehouse failover](http://localhost:5596/traffic) in a separate network.
+One randomly selected warehouse exits at a time. The demo also delays
+6% of initial picks past their deadline. Inventory retries the simulated
+read-only lookup once. It never retries a payment. Open **Errors** and
+select a timeout's trace to see whether checkout recovered.
+
+The terminal reports completed and failed orders, retries and routing
+mismatches. Each recovery requires a completed checkout on the surviving
+warehouse and a verified response from the replacement process.
+
+In **Traces**, select a checkout to follow the calls to Inventory, a
+warehouse, Payments and Bank. A shared trace ID follows monitored calls, publications and subscriber
+handlers. Each delivery gets its own child span, so a handler can publish
+again or make another request without losing the trace. Older peers keep
+their existing wire format and end the trace. **Map** shows recorded
+deliveries in amber. Select a span for its events and metadata, then scroll
+down for the chronological activity of the entire trace. **Clients** links anonymous Sockend connections to their calls.
+
+**Metrics** keeps five minutes of one-second samples in memory. Latency
+percentiles use sampled replies. **Errors** lists timeouts, retries and
+failed requests. The monitor retains up to 6,000 activity records without
+payloads, so busy networks have a shorter trace history. **Lifecycle**
+shows transitions seen in this tab. Reconnecting means telemetry went
+quiet while the service was still discoverable.
+
+**Map** and **Services** let you combine environment, namespace, key,
+subset, host and process filters. Select a component to inspect each field.
+For [directed requests](#directed-requests-with-subsets), **Traffic** links
+the destination subset to its services. **Traces** shows the requested
+subset and the selected responder’s subset separately. A queued timeout
+can have a requested subset without a selected responder.
+
+**Services** lists roles and routing fields. Select a host to see its processes
+in **Hosts**. In **Discovery**, read across a row to see what a component
+discovers and down a column to see who discovers it. **Traffic** shows
+request shares within each requester's own pool.
+
+Open a component or process to see **Message types**. The panel combines
+discovery metadata, current handlers and operations observed while the
+monitor is connected. `respondsTo` and `broadcasts` describe Sockend
+exposure. A registered handler can appear before it receives any traffic.
+The monitor keeps the first 256 observed names per activity kind per
+component connection, independently of the live feed. Select a name to
+filter Traffic. Drag the divider to resize the pane or double-click to reset it.
+
+Copy the address bar to share a view, selected instance, or filter. For
+example, [received ledger events](http://localhost:5592/traffic?match=ledger.posted&kind=received)
+opens the live feed with both filters applied. A link restores the selection
+and filters. It cannot replay past traffic or recover a restarted instance
+whose discovery ID changed.
+
+Run the monitoring tool in a separate process. Only upgraded, connected
+services contribute traffic counters. Request data comes from the requester
+and event data comes from the publisher. Each service sends at most 100
+activity rows per second per monitor. Overall request, reply, event, error and timeout
+counters include traffic omitted from the feed. Retry counts and latency
+percentiles use retained activity rows, so retries can be undercounted when
+the feed fills. Pause freezes the display, including during reconnects.
+Resuming continues with live activity and skips updates missed while paused.
+
+Trace IDs propagate for every message by default, including after the
+activity feed fills. Set `traceAll: false` on all attached monitoring tools
+to stop starting new traces when all their samples fill. Existing traces
+still propagate. Downstream work may start a separate trace in this mode.
+
+Compatible monitored subscribers can receive up to 64 same-topic JSON
+publications in one frame per event-loop turn, bounded by 64 KiB and the
+configured frame limit. Each publication retains its own trace context.
+Trace IDs are diagnostic identifiers and must never be used as secrets.
+
+Payloads are off by default. To inspect synthetic demo data, add
+`--payloads` to a demo command. In an application, enable previews on both
+sides.
+
+```js
+// In the service process, before creating components
+cote({ monitorPayloads: true })
+
+// In the separate monitor process
+new cote.MonitoringTool(5555, { payloads: true })
+```
+
+Payload mode binds the dashboard to loopback. Previews are truncated to
+1,024 characters and can contain secrets. Use this only on a trusted
+discovery network. Discovery does not authenticate monitors. Any monitor
+that requests previews can receive them from opted-in services.
 
 ### Graceful shutdown
 
@@ -1157,7 +1433,8 @@ termination grace period.
 Requesters exclude draining connections from round-robin, pending-based and
 time-based balancing. A request already on the wire may arrive after shutdown
 starts. The responder rejects it before calling the handler, and the requester
-tries another eligible peer with the same subset and remaining timeout. If
+tries another eligible peer with the remaining timeout, preserving any
+[subset requested by the caller](#directed-requests-with-subsets). If
 none is available, the request waits in the normal queue. Configure a
 [request timeout](#timeout) to bound that wait on remote clients.
 
@@ -1439,6 +1716,8 @@ Here's a list of environment variables cote supports:
 | `COTE_DISCOVERY_REDIS_URL`  | See [Using centralized discovery tools](#using-centralized-discovery-tools).
 | `COTE_DISCOVERY_REDIS_HOST` | See [Using centralized discovery tools](#using-centralized-discovery-tools).
 | `DISCOVERY_HOSTNAME`        | See [Using centralized discovery tools](#using-centralized-discovery-tools).
+| `COTE_SEND_ERROR_STACK`     | Set to `true` to include remote stack traces in error replies. Defaults to false.
+| `COTE_MAX_FRAME_BYTES`      | Maximum encoded RPC or pub/sub frame size, including metadata. Set before loading cote. Defaults to 4294967295 bytes for compatibility. Use a smaller limit appropriate to your workload (minimum 1024). Oversized requests report a `RangeError` through the callback or reject the returned Promise. Oversized publications throw a `RangeError` synchronously. If a responder cannot encode a reply, it sends a small error instead and reports a failed write to the handler. Oversized incoming frames close the connection.
 | `COTE_REQUEST_TIMEOUT`      | See [Requester Timeout](#timeout).
 | `COTE_LOG`                  | Boolean. Whether to display hello and status logs for other discovered services. Has precedence over `COTE_STATUS_LOGS_ENABLED` and `COTE_HELLO_LOGS_ENABLED`.
 | `COTE_HELLO_LOGS_ENABLED`   | Boolean. Whether to display hello logs from other discovered services.

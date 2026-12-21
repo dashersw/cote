@@ -308,3 +308,59 @@ test.serial(
     t.deepEqual(seen, topics)
   }
 )
+
+test.serial(
+  'release regression default responder listener receivers',
+  async t => {
+    const service = new cote.Responder<Jobs>({ name: 'worker', key: t.title })
+    const client = new cote.Requester<Jobs>({
+      name: 'client',
+      key: t.title,
+      timeout: 3000,
+    })
+    function check(this: unknown) {
+      return Promise.resolve(this === service ? 'worker' : 'wrong receiver')
+    }
+    service.once('ping', check)
+    t.is(await client.send({ type: 'ping' }), 'worker')
+    service.many('ping', 2, check)
+    for (let i = 0; i < 2; i++)
+      t.is(await client.send({ type: 'ping' }), 'worker')
+    service.prependListener('ping', check)
+    t.is(await client.send({ type: 'ping' }), 'worker')
+  }
+)
+
+for (const routeByType of [false, true])
+  test.serial(
+    'release regression preserves unbound handlers with routeByType=' +
+      routeByType,
+    async t => {
+      const service = new cote.Responder<Jobs>({
+        name: 'worker',
+        key: t.title,
+        routeByType,
+      })
+      const client = new cote.Requester<Jobs>({
+        name: 'caller',
+        key: t.title,
+        timeout: 3000,
+        routeByType,
+      })
+      function check(this: unknown) {
+        return Promise.resolve(this === undefined ? 'unbound' : 'bound')
+      }
+      service.on('ping', check)
+      t.is(await client.send({ type: 'ping' }), 'unbound')
+      service.off('ping', check)
+      t.is(service.listeners('ping').length, 0)
+      if (routeByType) {
+        // EventEmitter2's non-strict once wrapper forwards globalThis when
+        // invoked unbound, as in both 1.3.0 and 2.0.1.
+        service.once('ping', async function (this: unknown) {
+          return this === globalThis ? 'global' : 'other'
+        })
+        t.is(await client.send({ type: 'ping' }), 'global')
+      }
+    }
+  )

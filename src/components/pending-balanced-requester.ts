@@ -3,6 +3,8 @@ import Requester from './requester'
 import uuid from '../id'
 
 class PendingBalancedRequester extends Requester {
+  static readonly strategy: string = 'Pending balanced'
+
   constructor(...args: ConstructorParameters<typeof Requester>) {
     super(...args)
     // Axon removes replies itself, while Requester also deletes callbacks on

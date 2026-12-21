@@ -1,3 +1,4 @@
+import matcher from '../src/components/messages'
 import lifecycle from '../src/drain'
 import createCote from '../src'
 import test from 'ava'
@@ -171,7 +172,7 @@ test.serial(
     t.is(await client.send({ type: 'job' }), 'old')
     const second = new Responder({ routeByType: true, ...options })
     second.on('job', async () => 'new')
-    await until(() => client.sock.socks.length === 2)
+    await until(() => client.sock.socks.filter(peer => peer.id).length === 2)
     // Remove and send within one turn, before the next discovery packet.
     service.off('job', old)
     t.is(await client.send({ type: 'job' }), 'new')
@@ -202,7 +203,7 @@ test.serial('legacy peers are a fallback only for unknown types', async t => {
   const known = new Responder({ routeByType: true, ...options })
   known.on('A', async () => 'known')
   const client = new Requester({ routeByType: true, ...options })
-  await until(() => client.sock.socks.length === 2)
+  await until(() => client.sock.socks.filter(peer => peer.id).length === 2)
   for (let i = 0; i < 4; i++) t.is(await client.send({ type: 'A' }), 'known')
   t.is(await client.send({ type: 'B' }), 'legacy')
 })
@@ -234,7 +235,7 @@ for (const Client of [
         subset: 'east',
       })
       east.on('job', async () => 'east')
-      await until(() => client.sock.socks.length === 3)
+      await until(() => client.sock.socks.filter(peer => peer.id).length === 3)
       for (let i = 0; i < 3; i++)
         t.is(await client.send({ type: 'job', __subset: 'east' }), 'east')
       t.is(await client.send({ type: 'job', __subset: 'west' }), 'west')
@@ -375,7 +376,7 @@ test.serial(
       }
       t.deepEqual(service.advertisement.messages, ['custom'])
     }
-    await until(() => client.sock.socks.length === 2)
+    await until(() => client.sock.socks.filter(peer => peer.id).length === 2)
     const results = []
     for (const type of ['A', 'B', 'A', 'B']) {
       const [name, value] = await client.send({ type, __coteRoute: 'app' })
@@ -386,3 +387,89 @@ test.serial(
     t.deepEqual(results.slice(0, 2), results.slice(2))
   }
 )
+
+test.serial(
+  'live discovery repairs dropped connections without replaying accepted calls',
+  async t => {
+    const rep = new Responder({ ...options, routeByType: true })
+    let calls = 0
+    rep.on('ping', async () => ++calls)
+    const req = new Requester({ ...options })
+    const routed = new Requester({ ...options, routeByType: true })
+    const pub = new cote.Publisher({ ...options })
+    const sub = new cote.Subscriber({ ...options })
+    const events: string[] = []
+    sub.on('tick', value => events.push(value))
+    t.is(await req.send({ type: 'ping' }), 1)
+    t.is(await routed.send({ type: 'ping' }), 2)
+    const sockets = [req.sock, routed.sock, sub.sock.sock]
+    await until(() => sockets.every(s => s.socks[0]?.id))
+    const old = sockets.map(s => s.socks[0])
+    for (const peer of old) peer.destroy()
+    await until(() =>
+      sockets.every(
+        (s, i) =>
+          s.socks.length === 1 &&
+          s.socks[0] !== old[i] &&
+          s.socks[0].id === old[i].id
+      )
+    )
+    t.is(await req.send({ type: 'ping' }), 3)
+    t.is(await routed.send({ type: 'ping' }), 4)
+    pub.publish('tick', 'after')
+    await until(() => events.length > 0)
+    t.deepEqual(events, ['after'])
+  }
+)
+
+test.serial(
+  'regression wildcard routing agrees with responder listeners',
+  t => {
+    for (const [pattern, type] of [
+      ['**::a::*', 'a::a::a::b'],
+      ['a::**::*', 'a'],
+      ['a::*', 'error'],
+    ]) {
+      const rep = new Responder({ ...options })
+      rep.on(pattern, () => {})
+      t.is(matcher([pattern])!(type), !!rep.listeners(type).length)
+    }
+  }
+)
+test.serial(
+  'regression synchronous handler failures complete the request',
+  async t => {
+    const rep = new Responder({ ...options })
+    rep.on('sync', () => {
+      throw new Error('sync failure')
+    })
+    const client = new Requester({ ...options })
+    await t.throwsAsync(client.send({ type: 'sync' }), {
+      message: 'sync failure',
+    })
+    t.is(rep.pending, 0)
+    rep.on('late', (_, reply) => {
+      reply(1)
+      throw new Error('late')
+    })
+    t.throws(() => rep.receive({ type: 'late' }, (_, finish) => finish(true)), {
+      message: 'late',
+    })
+  }
+)
+test.serial('regression queued calls reconnect while draining', async t => {
+  const opts = { ...options, routeByType: true }
+  const rep = new Responder({ ...opts }),
+    q = new Requester({ ...opts })
+  rep.on('ping', async () => 42)
+  t.is(await q.send({ type: 'ping' }), 42)
+  const peer = q.sock.socks[0]
+  await new Promise<void>(ok => {
+    peer.once('close', () => ok())
+    peer.destroy()
+  })
+  const pending = q.send({ type: 'ping', __timeout: 1500 })
+  t.is(q.queued.size, 1)
+  q.beginDrain()
+  t.is(await pending, 42)
+})

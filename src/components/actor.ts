@@ -1,17 +1,14 @@
-import type {
-  Advertisement,
-  ActorOptions,
-  DiscoveryOptions,
-  Handler,
-  Message,
-  Callback,
-} from '../types'
+import type { Advertisement, Callback } from './component'
+import type { DiscoveryOptions } from './discovery'
+import type { Message } from './messages'
 import Requester from './requester'
-import Responder from './responder'
+import Responder, { type Handler } from './responder'
 
 import Publisher from './publisher'
 import Subscriber from './subscriber'
 import Sockend, { type AnyServer } from './sockend'
+
+export type ActorOptions = Omit<Partial<Advertisement>, 'routeByType' | 'actor'>
 
 // Components mutate their advertisements. Never share an advertisement
 // between them, even when they use the same key and namespace.
@@ -29,16 +26,20 @@ class Actor {
     advertisement: ActorOptions = {},
     discoveryOptions: DiscoveryOptions = {}
   ) {
-    this.options = { name: 'Actor', ...advertisement, routeByType: true }
+    this.options = {
+      name: 'Actor',
+      ...advertisement,
+      actor: true,
+      routeByType: true,
+    }
     this.discoveryOptions = discoveryOptions
   }
 
   get closed() {
     return Boolean(
       this.disposed ||
-      this.output?.closed ||
-      this.subscriber?.closed ||
-      this.bridge?.closed ||
+      (this.output?.closed && this.output.draining) ||
+      (this.subscriber?.closed && this.subscriber.draining) ||
       (this.requester && this.requester.closed) ||
       (this.responder && this.responder.closed)
     )
@@ -84,10 +85,9 @@ class Actor {
 
   get publisher() {
     if (this.closed) throw new Error('Instance is closed.')
-    return (this.output ??= new Publisher(
-      { broadcasts: [], ...this.options },
-      this.discoveryOptions
-    ))
+    if (!this.output || this.output.closed)
+      this.output = new Publisher({ ...this.options }, this.discoveryOptions)
+    return this.output
   }
 
   publish(topic: string, data?: unknown) {
@@ -96,10 +96,11 @@ class Actor {
 
   subscribe(topic: string, handler: Callback) {
     if (this.closed) throw new Error('Instance is closed.')
-    this.subscriber ??= new Subscriber(
-      { ...this.options },
-      this.discoveryOptions
-    )
+    if (!this.subscriber || this.subscriber.closed)
+      this.subscriber = new Subscriber(
+        { ...this.options },
+        this.discoveryOptions
+      )
     this.subscriber.on(topic, handler)
     return this
   }
@@ -113,9 +114,20 @@ class Actor {
     if (this.closed) throw new Error('Instance is closed.')
     if (this.server && this.server !== io)
       throw new Error('Instance already has a Socket.IO server.')
-    this.bridge ??= new Sockend(io, { ...this.options }, this.discoveryOptions)
+    if (this.bridge) return this.bridge
+    const bridge = new Sockend(io, { ...this.options }, this.discoveryOptions)
+    const cleanup = bridge.cleanup!
+    bridge.cleanup = () => {
+      // A standalone bridge close detaches only the gateway. A global drain
+      // still retires even an actor that owned only a gateway.
+      if (bridge.draining) this.disposed = true
+      this.bridge = undefined
+      this.server = undefined
+      cleanup()
+    }
+    this.bridge = bridge
     this.server = io
-    return this.bridge
+    return bridge
   }
 
   close() {

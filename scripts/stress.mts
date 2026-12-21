@@ -1,4 +1,4 @@
-import c from '../dist/compat/src/index.js'
+import c from '../dist/src/index.js'
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'

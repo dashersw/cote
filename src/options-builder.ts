@@ -1,4 +1,4 @@
-import type { DiscoveryOptions } from './types'
+import type { DiscoveryOptions } from './components/discovery'
 const parser = {
   bool: (v: string) => v.toLowerCase() == 'true', // node always converts process.env values to string, so no need to check
   // for type: https://nodejs.org/api/process.html#process_process_env
@@ -31,6 +31,7 @@ const envVarOptionsMap = {
   COTE_HELLO_LOGS_ENABLED: ['helloLogsEnabled', parser.bool],
   COTE_STATUS_LOGS_ENABLED: ['statusLogsEnabled', parser.bool],
   COTE_LOG: ['log', parser.bool],
+  COTE_SEND_ERROR_STACK: ['sendErrorStack', parser.bool],
   COTE_LOG_UNKNOWN_EVENTS: ['logUnknownEvents', parser.bool],
   COTE_NODE_TIMEOUT: ['nodeTimeout', parser.int],
   COTE_IGNORE_PROCESS: ['ignoreProcess', parser.bool],

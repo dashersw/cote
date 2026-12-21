@@ -1,11 +1,10 @@
 import type { Cote } from './contracts'
 import type * as Contracts from './contracts'
-import type { ActorOptions, DiscoveryOptions, Handler } from './types'
 import lifecycle from './drain'
-import Actor from './components/actor'
-import Discovery from './components/discovery'
+import Actor, { type ActorOptions } from './components/actor'
+import Discovery, { type DiscoveryOptions } from './components/discovery'
 import Requester from './components/requester'
-import Responder from './components/responder'
+import Responder, { type Handler } from './components/responder'
 import Publisher from './components/publisher'
 import Subscriber from './components/subscriber'
 import Sockend from './components/sockend'
@@ -59,13 +58,16 @@ cote.off = (type: string, handler: Handler): Cote => {
 }
 cote.publish = (topic: string, data?: unknown) =>
   defaultInstance().publish(topic, data)
-cote.subscribe = (topic: string, handler: import('./types').Callback): Cote => {
+cote.subscribe = (
+  topic: string,
+  handler: import('./components/component').Callback
+): Cote => {
   defaultInstance().subscribe(topic, handler)
   return api
 }
 cote.unsubscribe = (
   topic: string,
-  handler: import('./types').Callback
+  handler: import('./components/component').Callback
 ): Cote => {
   instance?.unsubscribe(topic, handler)
   return api
@@ -86,11 +88,7 @@ cote.TimeBalancedRequester = TimeBalancedRequester
 cote.PendingBalancedRequester = PendingBalancedRequester
 
 // The same runtime functions handle both dynamic and contract-checked calls.
-const api = Object.defineProperty(
-  cote as typeof cote & { readonly publisher: Publisher },
-  'publisher',
-  { get: () => defaultInstance().publisher }
-) as Cote
+const api = cote as Cote
 namespace api {
   export type Component = import('./components/component').default
   export type Actor<
@@ -113,10 +111,11 @@ namespace api {
       import('socket.io').Server,
   > = import('./components/sockend').default<S>
   export type Monitor = InstanceType<typeof Monitor>
-  export type Advertisement = import('./types').Advertisement
-  export type DiscoveryOptions = import('./types').DiscoveryOptions
-  export type ActorOptions = import('./types').ActorOptions
-  export type DrainOptions = import('./types').DrainOptions
+  export type Advertisement = import('./components/component').Advertisement
+  export type DiscoveryOptions =
+    import('./components/discovery').DiscoveryOptions
+  export type ActorOptions = import('./components/actor').ActorOptions
+  export type DrainOptions = import('./drain').DrainOptions
   export type RequesterAdvertisement = Advertisement
   export type ResponderAdvertisement = Advertisement
   export type PublisherAdvertisement = Advertisement
@@ -125,9 +124,32 @@ namespace api {
   export type MonitorAdvertisement =
     import('./components/monitor').MonitorAdvertisement
   export type StatusAdvertisement = Advertisement
-  export type Status = import('./types').PeerNode
+  export type Status = import('./components/discovery').PeerNode
   export type Event = Message
-  export type Message = import('./types').Message
+  export type Message = import('./components/messages').Message
 }
 cote()
 export default api
+
+export {
+  Requester,
+  Responder,
+  Publisher,
+  Subscriber,
+  Sockend,
+  Monitor,
+  MonitoringTool,
+  PendingBalancedRequester,
+  TimeBalancedRequester,
+}
+export const {
+  create,
+  drain,
+  on,
+  off,
+  send,
+  publish,
+  subscribe,
+  unsubscribe,
+  sockend,
+}: Cote = api

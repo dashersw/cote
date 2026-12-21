@@ -1,6 +1,6 @@
+import type { PeerNode } from '../src/components/discovery'
 import makePeer from './helpers/peer'
 import type { Peer, PubSocket } from '../src/transport'
-import type { PeerNode } from '../src/types'
 import createCote from '../src'
 import test from 'ava'
 import Component from '../src/components/component'
@@ -226,12 +226,22 @@ test.serial('monitor status matches host names when addresses differ', t => {
     emit: status,
     close: sinon.spy(),
   } as unknown as PubSocket
-  subscriber.discovery.nodes.remote = {
+  const remote = {
     id: 'remote',
     hostName: 'publisher',
     address: '127.0.0.1',
-    advertisement: { port: 8001 },
+    advertisement: {
+      port: 8001,
+      axon_type: 'pub-emitter',
+      key: subscriber.advertisement.key,
+    },
   } as PeerNode
+  subscriber.discovery.nodes.other = {
+    ...remote,
+    id: 'other',
+    advertisement: { ...remote.advertisement, key: 'another-key' },
+  }
+  subscriber.discovery.nodes.remote = remote
   const peer = { _host: 'publisher', remoteAddress: '::1', remotePort: 8001 }
   subscriber.sock.sock.socks.push(peer as Peer)
   try {
@@ -331,7 +341,8 @@ test.serial('unresolved socket ids do not add graph links', t => {
     toFake: ['setInterval', 'clearInterval'],
   })
   const publish = sinon.stub(cote.Publisher.prototype, 'publish')
-  const { monitor } = new cote.MonitoringTool()
+  const { monitor, dashboard } = new cote.MonitoringTool()
+  const send = sinon.spy(dashboard, 'emit')
   monitor.emit('status', { id: 'early', nodes: [] })
   clock.tick(5000)
   t.true(publish.notCalled)
@@ -340,5 +351,259 @@ test.serial('unresolved socket ids do not add graph links', t => {
   monitor.emit('status', { id: 'source', nodes: [null] })
   clock.tick(5000)
   t.true(publish.calledOnceWith('statusUpdate'))
+  t.true(send.calledWith('statusUpdate', publish.firstCall.args[1]))
   t.like(publish.firstCall.args[1], { links: [{ source: 2, target: 1 }] })
 })
+
+test.serial(
+  'late RPC and subscription connections reject retired local peers',
+  t => {
+    const local = new cote.Requester({ name: 'retiring' })
+    const node = makePeer(local.discovery.me.id)
+    node.processId = local.discovery.me.processId
+    node.advertisement.port = 8080
+    const client = new cote.Requester({ name: 'caller' })
+    const subscriber = new cote.Subscriber({ name: 'events' })
+    const rpc = sinon.stub(client.sock, 'connect')
+    const sub = sinon.stub(subscriber.sock, 'connect')
+    client.onAdded(node)
+    subscriber.onAdded(node)
+    local.close()
+    for (const connect of [rpc, sub]) {
+      const peer = { destroy: sinon.spy() }
+      connect.firstCall.args[2]!(peer as unknown as Peer)
+      t.true(peer.destroy.calledOnce)
+      t.false('id' in peer)
+    }
+  }
+)
+
+test.serial(
+  'a closed subscriber destroys pending subscriptions and ignores delayed hellos',
+  t => {
+    const subscriber = new cote.Subscriber({ name: 'events' })
+    const sub = sinon.stub(subscriber.sock, 'connect')
+    const node = makePeer('remote')
+    node.advertisement.port = 8080
+    subscriber.onAdded(node)
+    subscriber.close()
+    const peer = { destroy: sinon.spy() }
+    sub.firstCall.args[2]!(peer as unknown as Peer)
+    t.true(peer.destroy.calledOnce)
+    subscriber.discovery.broadcast.emit(
+      'hello',
+      node,
+      { iid: node.id, pid: node.processId },
+      { address: node.address, port: node.port }
+    )
+    t.false(node.id in subscriber.discovery.nodes)
+  }
+)
+
+test.serial(
+  'subscriber deduplicates the same instance by host name or address',
+  t => {
+    const sub = new cote.Subscriber({ name: 'events' })
+    const connect = sinon.stub(sub.sock, 'connect')
+    const node = makePeer('same')
+    node.advertisement.port = 8080
+    const peer = {
+      _host: node.hostName,
+      remoteAddress: node.address,
+      remotePort: 8080,
+      id: node.id,
+    }
+    sub.sock.sock.socks.push(peer as Peer)
+    try {
+      for (const enabled of [true, false]) {
+        cote.Subscriber.setUseHostNames(enabled)
+        sub.onAdded(node)
+        t.true(connect.notCalled)
+      }
+      sub.onAdded({ ...node, id: 'replacement' })
+      t.true(connect.calledOnce)
+    } finally {
+      sub.sock.sock.socks.pop()
+    }
+  }
+)
+
+test.serial('another cote copy sharing the discovery process is live', t => {
+  const client = new cote.Requester({ name: 'caller' })
+  const node = makePeer('separate-copy')
+  node.processId = client.discovery.me.processId
+  client.discovery.broadcast.emit(
+    'hello',
+    node,
+    {
+      event: 'hello',
+      pid: node.processId,
+      iid: node.id,
+      hostName: node.hostName,
+    },
+    { address: node.address, port: node.port }
+  )
+  t.false(client.discovery.isRetired(node))
+  t.is(client.discovery.nodes[node.id]?.id, node.id)
+})
+
+test.serial(
+  'lazy requests share one connection through identity verification',
+  t => {
+    const client = new cote.Requester({
+      name: 'caller',
+      lazy: true,
+      routeByType: true,
+    })
+    const connect = sinon.stub(client.sock, 'connect')
+    const node = makePeer('live')
+    node.advertisement.instanceFrame = true
+    client.onAdded(node)
+    const route = client.routes.get(node.id)!
+    client.demand.set('sum', 1)
+    client.connectRoute(route)
+    const peer = new EventEmitter() as Peer
+    client.sock.socks.push(peer)
+    try {
+      connect.firstCall.args[2]!(peer)
+      client.demand.set('average', 1)
+      client.connectRoute(route)
+      t.is(connect.callCount, 1)
+      peer.verifyInstance!(client.sock.pack(['cote:instance:' + node.id]))
+      t.is(peer.id, node.id)
+      t.falsy(route.connecting)
+    } finally {
+      client.sock.socks.pop()
+    }
+  }
+)
+
+test.serial(
+  'refused lazy connection releases its route for the next request',
+  async t => {
+    const client = new cote.Requester({
+      name: 'retry',
+      lazy: true,
+      routeByType: true,
+      timeout: 1500,
+    })
+    const { createServer, Socket } = await import('node:net')
+    const server = createServer(socket => socket.end())
+    await new Promise<void>((resolve, reject) =>
+      server.once('error', reject).listen(0, '127.0.0.1', resolve)
+    )
+    t.teardown(() => {
+      server.close()
+    })
+    const node = makePeer('retry')
+    node.advertisement.port = (
+      server.address() as import('node:net').AddressInfo
+    ).port
+    client.onAdded(node)
+    const closed = new Promise<void>(resolve =>
+      client.sock.once('socket close', () => resolve())
+    )
+    // Keep ownership of the port. Refuse only the first dial.
+    const stub = sinon.stub(Socket.prototype, 'connect').callsFake(function (
+      this: import('node:net').Socket
+    ) {
+      return this.destroy(
+        Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+      )
+    })
+    const first = t.throwsAsync(client.send({ type: 'ping' }), {
+      message: 'lost connection',
+    })
+    stub.restore()
+    await closed
+    t.falsy(client.routes.get(node.id)!.connecting)
+    t.is(client.demand.get('ping'), 1)
+    await Promise.all([
+      first,
+      t.throwsAsync(client.send({ type: 'ping' }), {
+        message: 'lost connection',
+      }),
+    ])
+    t.is(client.demand.size, 0)
+  }
+)
+test.serial(
+  'a failed monitor attempt leaves other pending monitors alone',
+  async t => {
+    const { Socket } = await import('node:net')
+    const client = new cote.Requester({ name: 'multi' })
+    const a = makePeer('a'),
+      b = makePeer('b')
+    a.advertisement.port = 12345
+    b.advertisement.port = 12346
+    const attempts: import('node:net').Socket[] = []
+    const stub = sinon.stub(Socket.prototype, 'connect').callsFake(function (
+      this: import('node:net').Socket
+    ) {
+      attempts.push(this)
+      return this
+    })
+    try {
+      client.onMonitorAdded(a)
+      client.onMonitorAdded(b)
+      attempts[0].emit('close')
+      client.onMonitorAdded(b)
+      t.is(attempts.length, 2)
+      client.onMonitorAdded(a)
+      t.is(attempts.length, 3)
+    } finally {
+      stub.restore()
+      for (const sock of attempts) sock.destroy()
+    }
+  }
+)
+
+test.serial(
+  'synchronous dial errors release the route and restore the transport',
+  async t => {
+    const client = new cote.Requester({
+      name: 'invalid',
+      routeByType: true,
+      lazy: true,
+    })
+    const node = makePeer('bad')
+    client.onAdded(node)
+    const route = client.routes.get(node.id)!
+    const handle = client.sock.handleErrors
+    sinon.stub(client.sock, 'connect').throws(new Error('dial failed'))
+    await t.throwsAsync(client.send({ type: 'sum' }), {
+      message: 'dial failed',
+    })
+    t.is(client.demand.size, 0)
+    t.is(client.pending, 0)
+    await t.throwsAsync(client.send({ type: 'sum', __timeout: 200 }), {
+      message: 'dial failed',
+    })
+    t.false(route.connecting!)
+    t.is(client.sock.handleErrors, handle)
+  }
+)
+
+test.serial(
+  'a refused subscriber dial retries only on a matching heartbeat',
+  t => {
+    const sub = new cote.Subscriber({ name: 'events' })
+    const node = makePeer('publisher')
+    Object.assign(node.advertisement, {
+      port: 8080,
+      axon_type: 'pub-emitter',
+      key: sub.advertisement.key,
+    })
+    const dial = sinon.stub(sub.sock, 'connect')
+    const attempt = new EventEmitter() as Peer
+    dial.onFirstCall().callsFake(() => sub.sock.sock.handleErrors(attempt))
+    const hello = () => sub.discovery.emit('helloReceived', node)
+    sub.onAdded(node)
+    hello()
+    t.is(dial.callCount, 1)
+    attempt.emit('close')
+    hello()
+    hello()
+    t.is(dial.callCount, 2)
+  }
+)

@@ -1,7 +1,7 @@
+import type { DiscoveryOptions } from './discovery'
 import createTerminal from 'charm'
-import Component from './component'
+import Component, { type Advertisement } from './component'
 import Configurable from './configurable'
-import type { Advertisement, DiscoveryOptions } from '../types'
 import type { SubSocket } from '../transport'
 import { axon } from '../transport'
 
@@ -29,7 +29,7 @@ interface Monitor {
     event: 'status',
     listener: (status: { id: string; nodes: Array<string | null> }) => void
   ): this
-  on(event: string, listener: import('../types').Callback): this
+  on(event: string, listener: import('./component').Callback): this
 }
 @Configurable
 class Monitor extends Component {

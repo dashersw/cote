@@ -24,6 +24,7 @@ try {
   execFileSync(node, [
     npm,
     'pack',
+    './dist',
     '--ignore-scripts',
     '--silent',
     '--pack-destination',
@@ -41,7 +42,65 @@ try {
     './' + archive
   )
 
+  run('--throw-deprecation', 'paths.mjs')
+  const installed = join(cwd, 'node_modules/cote')
+  const manifest = JSON.parse(
+    readFileSync(join(installed, 'package.json'), 'utf8')
+  )
+  assert.equal(manifest.private, undefined)
+  assert.equal(manifest.scripts, undefined)
+  assert.equal(manifest.devDependencies, undefined)
+  const contents = readdirSync(installed, { recursive: true, encoding: 'utf8' })
+  for (const file of [
+    'README.md',
+    'LICENSE',
+    'CHANGELOG.md',
+    'docs/typescript.md',
+    'src/index.js',
+    'src/index.d.ts',
+    ...['index.html', 'monitor.css', 'insights.js', 'cote.png'].map(
+      file => 'internal/src/monitoring-tool/frontend/' + file
+    ),
+  ])
+    assert.ok(contents.includes(file), file)
+  assert.ok(
+    !contents.some(file => /^(check|test|dist)(?:[\\/]|$)|\.map$/.test(file))
+  )
+
+  // Compile and run the two related event examples from the published guide.
+  const guide = readFileSync(join(installed, 'docs/typescript.md'), 'utf8')
+  const examples = Array.from(
+    guide.matchAll(/```ts\n([\s\S]*?)```/g),
+    match => match[1]
+  ).filter(
+    code =>
+      code.includes('interface Events {') || code.includes('type Billing =')
+  )
+  assert.equal(examples.length, 2)
+  writeFileSync(
+    join(cwd, 'billing.mts'),
+    `
+    import assert from 'node:assert/strict'
+    cote({environment:'guide-'+process.pid,log:false,helloInterval:100,port:42000+process.pid%10000})
+    const publish = cote.Publisher.prototype.publish
+    cote.Publisher.prototype.publish = function(topic, data) {
+      assert.ok(this.sock.sock.socks.length > 0, 'Guide published before a subscriber connected')
+      publish.call(this, topic, data)
+    }
+    const payment = new Promise<string>(resolve=>{
+      console.log=(id:string)=>resolve(id)
+    })
+    ${examples.join('\n')}
+    try {
+      assert.equal(await payment,'A42')
+    } finally {
+      await cote.drain()
+    }
+  `
+  )
+
   const files = [
+    'billing.mts',
     'legacy.cts',
     'common.cjs',
     'module.mjs',
@@ -104,6 +163,8 @@ try {
       {}
     )
     const names = completions?.entries.map(e => e.name) ?? []
+    if (prefix === 'cote.')
+      assert.ok(!names.includes('publisher'), file + ' exposes publisher')
     for (const name of expected)
       assert.ok(names.includes(name), file + ' ' + prefix + ' missing ' + name)
   }
@@ -111,6 +172,7 @@ try {
     expectSuggestions(
       file,
       'cote.',
+      'Publisher',
       'Requester',
       'Responder',
       'Sockend',
@@ -144,6 +206,11 @@ try {
       { ...options, noEmit: true }
     )
   )
+  execFileSync(node, ['out/billing.mjs'], {
+    cwd,
+    timeout: 5000,
+    stdio: 'inherit',
+  })
   for (const file of [
     'common.cjs',
     'module.mjs',

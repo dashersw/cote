@@ -160,9 +160,46 @@ const billing = cote.create<Billing, Events>({
 })
 billing.on('balance', async () => ({ cents: 1200 }))
 billing.subscribe('paid', ({ orderId }) => console.log(orderId))
-// Once subscribers are connected
-billing.publish('paid', { orderId: 'A42', cents: 500 })
+billing.publisher.sock.sock.once('connect', () => {
+  billing.publish('paid', { orderId: 'A42', cents: 500 })
+})
 ```
+
+Reading `billing.publisher` starts the lazy publisher. This example assumes a
+single subscriber. The first connection does not guarantee that all subscribers
+are ready. Once the publisher is listening, late subscribers miss earlier events.
+
+### Sharing an event contract across publishers
+
+Two Actors can publish the same topic to a standalone Subscriber. Share
+the event map so both publishers agree on the payload and the subscriber
+can identify the source without a type assertion.
+
+```ts
+import cote from 'cote'
+
+type Payments = {
+  paid: (payment: { source: 'Checkout' | 'Renewals'; orderId: string }) => void
+}
+
+const scope = { key: 'shop', namespace: 'billing' }
+const receipts = new cote.Subscriber<Payments>({ ...scope, name: 'Receipts' })
+receipts.on('paid', ({ source, orderId }) => console.log(source, orderId))
+
+for (const source of ['Checkout', 'Renewals'] as const) {
+  const actor = cote.create<never, Payments>({ ...scope, name: source })
+  actor.publisher.sock.sock.once('connect', () => {
+    actor.publish('paid', { source, orderId: source === 'Checkout' ? 'A42' : 'B17' })
+  })
+}
+```
+
+In this demo Receipts is the only subscriber. It receives both publications
+in either order. The event map checks payloads at compile time. At runtime,
+[publisher discovery and delivery](../README.md#receiving-events-from-multiple-publishers)
+depend on the key, namespace, connection and topic.
+
+### Socket.IO
 
 `billing.sockend(io)` and `cote.sockend(io)` return a typed Sockend.
 Sockend infers the Socket.IO event maps and socket data from your server.
@@ -183,7 +220,9 @@ bridge.requesterTransformators.push((request, socket) => {
 ```
 
 See [Sockend](../README.md#sockend) for the corresponding `respondsTo` and
-`broadcasts` settings.
+`broadcasts` settings. Actors and Publishers both forward all events through
+a matching Sockend when `broadcasts` is omitted or `undefined`. Set
+`broadcasts: []` to keep events inside the service network.
 
 ## Discovery and configuration
 

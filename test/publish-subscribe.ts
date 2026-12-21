@@ -1,3 +1,4 @@
+import { until } from './helpers/requests'
 import createCote from '../src'
 import test from './helpers/test'
 import LogSuppress from '../lib/log-suppress'
@@ -201,38 +202,41 @@ test.cb('Publisher throws unknown error', t => {
   )
 })
 
-test.cb('Does not try to reconnect twice to the same publisher', t => {
-  const key = r.generate()
+test.serial(
+  'Does not try to reconnect twice to the same publisher',
+  async t => {
+    const key = r.generate()
 
-  const subscriber = new Subscriber({
-    name: `${t.title}: keyed subscriber`,
-    key,
-  })
-  const publisher = new Publisher({ name: `${t.title}: keyed publisher`, key })
+    const subscriber = new Subscriber({
+      name: `${t.title}: keyed subscriber`,
+      key,
+    })
+    const publisher = new Publisher({
+      name: `${t.title}: keyed publisher`,
+      key,
+    })
 
-  publisher.sock.sock.on('connect', () => {
-    const stub = sinon.stub(publisher.discovery!, 'hello')
-
-    setTimeout(() => {
-      stub.restore()
-
-      subscriber.on('cote:added', obj => {
-        const address = Subscriber.useHostNames ? obj.hostName : obj.address
-
-        const alreadyConnected = subscriber.sock.sock.socks.some(
-          s =>
-            (Subscriber.useHostNames
-              ? s._host == obj.hostName
-              : s.remoteAddress == address) &&
-            s.remotePort == obj.advertisement.port
-        )
-
-        t.true(alreadyConnected)
-        t.end()
-      })
-    }, 8000)
-  })
-})
+    const socket = subscriber.sock.sock
+    await until('verified publisher', () => !!socket.socks[0]?.id)
+    const peer = socket.socks[0]
+    const id = peer.id!
+    const discovery = subscriber.discovery
+    const connect = sinon.spy(socket, 'connect')
+    discovery.nodes[id].lastSeen = 0
+    discovery.check()
+    t.false(id in discovery.nodes)
+    let added = false
+    subscriber.on('cote:added', node => {
+      if (node.id === id) added = true
+    })
+    publisher.discovery!.hello()
+    await until('rediscovered publisher', () => added)
+    t.is(socket.socks.length, 1)
+    t.is(socket.socks[0], peer)
+    t.is(peer.remotePort, publisher.advertisement.port)
+    t.false(connect.called)
+  }
+)
 
 test.serial.cb('Publisher reruns portfinder on EADDRINUSE error', t => {
   const key = r.generate()
@@ -304,4 +308,12 @@ test.cb('Subscriber should log missing event listener', t => {
       t.end()
     }
   )
+})
+
+test('multiple wildcard captures precede the publication payload', t => {
+  const sub = new Subscriber({ name: t.title, subscribesTo: ['*::*'] })
+  const received: unknown[][] = []
+  sub.on('orders', (...args) => received.push(args))
+  sub.sock.onmessage()(sub.sock.sock.pack(['message::orders::paid', 42]))
+  t.deepEqual(received, [['paid', 42]])
 })

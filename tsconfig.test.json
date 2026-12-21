@@ -1,5 +1,9 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "declaration": false, "sourceMap": true },
+  "compilerOptions": {
+    "outDir": "dist/check",
+    "declaration": false,
+    "sourceMap": true
+  },
   "include": ["src/**/*.ts", "test/**/*.ts", "lib/**/*.ts"]
 }

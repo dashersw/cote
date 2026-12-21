@@ -16,13 +16,13 @@
     "concurrency": 4,
     "workerThreads": false,
     "files": [
-      "dist/test/*.js"
+      "dist/check/test/*.js"
     ]
   },
   "scripts": {
-    "build": "tsc && node scripts/package-entries.mts",
+    "build": "node scripts/package-entries.mts",
     "prepare": "npm run build",
-    "pretest": "npm run build && tsc -p tsconfig.test.json",
+    "pretest": "npm run build -- --test",
     "test": "NODE_ENV=dev nyc ava --timeout=60000",
     "coverage": "nyc report",
     "lint": "eslint src test lib scripts && tsc --noEmit --ignoreConfig --strict --module nodenext --types node scripts/*.mts",
@@ -34,7 +34,7 @@
     "name": "Armagan Amcalar",
     "email": "armagan@amcalar.com"
   },
-  "main": "dist/compat/src/index.js",
+  "main": "dist/src/index.js",
   "license": "MIT",
   "repository": "dashersw/cote",
   "engines": {
@@ -82,42 +82,15 @@
       "tar": "^8.1.10"
     }
   },
-  "types": "dist/compat/src/index.d.ts",
+  "types": "dist/src/index.d.ts",
   "files": [
-    "dist/src/**/*.js",
-    "dist/src/**/*.d.ts",
-    "dist/lib/log-suppress.js",
-    "src/monitoring-tool/frontend",
-    "docs",
-    "CHANGELOG.md",
-    "dist/src/monitoring-tool/frontend",
-    "dist/lib/log-suppress.d.ts",
-    "dist/compat"
+    "dist"
   ],
   "nyc": {
     "include": [
-      "dist/src/**/*.js"
+      "dist/check/src/**/*.js"
     ],
     "excludeAfterRemap": false
   },
-  "exports": {
-    ".": {
-      "types": "./dist/compat/src/index.d.ts",
-      "default": "./dist/compat/src/index.js"
-    },
-    "./src": "./dist/compat/src/index.js",
-    "./src/monitoring-tool": "./dist/compat/src/monitoring-tool/index.js",
-    "./src/monitoring-tool/frontend/*": "./src/monitoring-tool/frontend/*",
-    "./src/transport": "./dist/src/transport.js",
-    "./src/transport.js": "./dist/src/transport.js",
-    "./src/types": "./dist/src/types.js",
-    "./src/types.js": "./dist/src/types.js",
-    "./src/contracts": "./dist/src/contracts.js",
-    "./src/contracts.js": "./dist/src/contracts.js",
-    "./src/*.js": "./dist/compat/src/*.js",
-    "./src/*": "./dist/compat/src/*.js",
-    "./lib/log-suppress": "./dist/compat/lib/log-suppress.js",
-    "./lib/log-suppress.js": "./dist/compat/lib/log-suppress.js",
-    "./*": "./*"
-  }
+  "private": true
 }

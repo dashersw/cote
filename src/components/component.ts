@@ -1,14 +1,36 @@
-import { EventEmitter2 } from 'eventemitter2'
-import type {
-  Advertisement,
-  DiscoveryOptions,
-  PeerNode,
-  Callback,
-} from '../types'
+import { Traceable, type Telemetry } from '../monitoring-tool/telemetry'
+import { EventEmitter2, type Listener } from 'eventemitter2'
 import type { ComponentSocket, PubSocket } from '../transport'
 import portfinder from 'portfinder'
 import lifecycle from '../drain'
-import Discovery from './discovery'
+import Discovery, { type DiscoveryOptions, type PeerNode } from './discovery'
+
+export interface Advertisement {
+  name: string
+  key?: string
+  namespace?: string
+  port?: number
+  type?: string
+  axon_type?: string
+  instanceFrame?: boolean
+  traceFrame?: 'rpc-v1' | 'pub-v1'
+  actor?: boolean
+  gateway?: string
+  traceAll?: boolean
+  telemetry?: 'metadata' | 'payloads'
+  subset?: string
+  timeout?: number
+  /** Advertise registered handlers and route by message type. */
+  routeByType?: boolean
+  lazy?: boolean
+  messages?: string[]
+  requests?: string[]
+  respondsTo?: string[]
+  broadcasts?: string[]
+  subscribesTo?: string[]
+}
+
+export type Callback = (...args: any[]) => void
 
 // EventEmitter2 also dispatches through _on for once/partial listeners.
 interface Events extends Omit<
@@ -33,7 +55,7 @@ interface Events extends Omit<
     listener: Callback,
     prepend?: boolean,
     options?: unknown
-  ): this
+  ): this | Listener
 }
 interface Configuration extends Function {
   environment: string
@@ -63,6 +85,7 @@ function findPort(
   if (scans.push(scan) === 1) scan()
 }
 
+@Traceable
 class Component extends EventEmitter {
   declare advertisement: Advertisement & { key: string }
   declare discoveryOptions: DiscoveryOptions
@@ -73,6 +96,7 @@ class Component extends EventEmitter {
   declare closed?: boolean
   declare draining?: boolean
   declare resolveIdle?: (() => void) | null
+  declare telemetry?: Telemetry
   declare monitorInterval?: NodeJS.Timeout
   declare drawTimer?: NodeJS.Timeout
   declare monitorStatusPublisher?: PubSocket
@@ -118,28 +142,36 @@ class Component extends EventEmitter {
     })
   }
 
+  // node-discover keeps the same node object across heartbeats. A removed
+  // instance cannot trigger a retry for its replacement at the same address.
+  protected readonly disconnected = new WeakSet<PeerNode>()
+
   startDiscovery() {
     if (this.closed || this.draining) return
     this.discovery = new Discovery(this.advertisement, this.discoveryOptions)
 
-    this.discovery.on('added', obj => {
+    const matches = (obj: PeerNode) =>
+      obj.advertisement.axon_type == this.oppo &&
+      obj.advertisement.key == this.advertisement.key &&
+      this.advertisement.namespace == obj.advertisement.namespace
+    this.discovery.on('helloReceived', obj => {
       if (
-        obj.advertisement.axon_type != this.oppo ||
-        obj.advertisement.key != this.advertisement.key ||
-        this.advertisement.namespace != obj.advertisement.namespace
+        this.disconnected.delete(obj) &&
+        !this.closed &&
+        (!this.draining || (this.type === 'req' && this.pending > 0)) &&
+        matches(obj)
       )
-        return
+        this.onAdded(obj)
+    })
+
+    this.discovery.on('added', obj => {
+      if (!matches(obj)) return
 
       this.onAdded(obj)
       this.emit('cote:added', obj)
     })
     this.discovery.on('removed', obj => {
-      if (
-        obj.advertisement.axon_type != this.oppo ||
-        obj.advertisement.key != this.advertisement.key ||
-        this.advertisement.namespace != obj.advertisement.namespace
-      )
-        return
+      if (!matches(obj)) return
 
       this.onRemoved(obj)
       this.emit('cote:removed', obj)
@@ -152,6 +184,7 @@ class Component extends EventEmitter {
 
   beginDrain() {
     this.draining = true
+    this.telemetry?.notifyDrain()
     if (this.type !== 'req' && this.discovery) this.discovery.stop()
   }
 
@@ -174,6 +207,7 @@ class Component extends EventEmitter {
     this.closed = true
     lifecycle.components.delete(this)
     if (this.resolveIdle) this.resolveIdle()
+    this.telemetry?.close()
     clearInterval(this.monitorInterval)
     clearTimeout(this.drawTimer)
     if (this.monitorStatusPublisher) this.monitorStatusPublisher.close()

@@ -1,3 +1,5 @@
+import { until } from './helpers/requests'
+import sinon from 'sinon'
 import createCote from '../src'
 import test from './helpers/test'
 import LogSuppress from '../lib/log-suppress'
@@ -8,6 +10,7 @@ import type { Transport } from '../src/transport'
 import http from 'http'
 const clients: Socket<ToClient, ToServer>[] = []
 type ToServer = {
+  ping: (payload?: null, ack?: (n: number) => void) => void
   test: (
     payload: { args: number[] } | { original: string },
     reply: (result: number[] | string) => void
@@ -18,7 +21,10 @@ type ToServer = {
     reply: (result: number[]) => void
   ) => void
 }
-type ToClient = { 'published message': (data: { content: string }) => void }
+type ToClient = {
+  tick: (value: null) => void
+  'published message': (data: { content: string }) => void
+}
 type TestServer = Server<ToServer, ToClient, {}, { prefix: string }>
 const servers: TestServer[] = []
 const ioClient = (url: string) => {
@@ -123,7 +129,20 @@ test.cb(`Sockend wrong respondsTo configuration`, t => {
       }
 
       if (obj.advertisement.respondsTo![0] == 'test1') {
-        t.pass()
+        // Discovery can deliver the malformed advertisement before the
+        // gateway creates its requester. Exercise that filter in either order.
+        const requester = obj.requester!
+        const connect = sinon.stub(requester, 'connectRoute')
+        try {
+          requester.onAdded({
+            ...obj,
+            advertisement: { ...obj.advertisement, respondsTo: undefined },
+          })
+          requester.onAdded(obj)
+          t.true(connect.calledOnceWithExactly({ node: obj }))
+        } finally {
+          connect.restore()
+        }
       }
 
       if (metResponders == 2) t.end()
@@ -349,3 +368,84 @@ test.cb('Sockend applies requesterTransformators', t => {
     })
   })
 })
+
+test.cb('Sockend forwards omitted Actor payloads as null', t => {
+  const key = r.generate()
+  const actor = createCote.create({ key, broadcasts: ['tick'] })
+  withServer((server, port) => {
+    new Sockend(server, { name: 'bridge', key })
+    const client = ioClient('http://127.0.0.1:' + port)
+    client.on('tick', data => {
+      t.is(data, null)
+      t.end()
+    })
+    client.on('connect', () =>
+      whenConnected(actor.publisher.sock.sock, () => actor.publish('tick'))
+    )
+  })
+})
+
+test.cb('regression empty Sockend calls with and without ack', t => {
+  const rep = new Responder({
+    name: t.title,
+    key: t.title,
+    respondsTo: ['ping'],
+  })
+  let count = 0
+  rep.on('ping', (req, reply) => {
+    t.is(req.type, 'ping')
+    reply(++count)
+  })
+  withServer((server, port) => {
+    new Sockend(server, { name: t.title, key: t.title })
+    const client = ioClient('http://127.0.0.1:' + port)
+    server.on('connection', () =>
+      whenConnected(rep.sock, () => {
+        client.emit('ping')
+        client.emit('ping', null, n => {
+          t.is(n, 2)
+          t.end()
+        })
+      })
+    )
+  })
+})
+
+test.cb(
+  'audit regression reserved Socket.IO events leave the bridge and service subscribers working',
+  t => {
+    const key = t.title
+    const actor = createCote.create({ key })
+    const sub = new createCote.Subscriber({ key, name: 'backend' })
+    const seen: string[] = []
+    let forwarded = false
+    const finish = () => {
+      if (!forwarded || seen.length < 2) return
+      t.deepEqual(seen, ['connect', 'disconnect'])
+      t.end()
+    }
+    for (const event of ['connect', 'disconnect'])
+      sub.on(event, () => {
+        seen.push(event)
+        finish()
+      })
+    withServer((server, port) => {
+      actor.sockend(server)
+      const client = ioClient('http://127.0.0.1:' + port)
+      client.on('tick', () => {
+        forwarded = true
+        finish()
+      })
+      client.on('connect', async () => {
+        const pub = actor.publisher
+        await until(
+          'gateway and backend',
+          () => pub.sock.sock.socks.length === 2
+        )
+        actor.publish('connect', {})
+        actor.publish('disconnect', { __room: 'billing' })
+        actor.publish('tick')
+      })
+    })
+  }
+)

@@ -1,9 +1,12 @@
+import type { Advertisement } from './component'
+import type { DiscoveryOptions } from './discovery'
 import type { Peer, Sample } from '../transport'
-import type { Advertisement, DiscoveryOptions } from '../types'
 import Requester from './requester'
 import _ from 'lodash'
 
 class TimeBalancedRequester extends Requester {
+  static readonly strategy: string = 'Time balanced'
+
   // Advance the total by elapsed time for every unfinished sample at once.
   private windows = new WeakMap<
     Peer,
@@ -84,8 +87,17 @@ class TimeBalancedRequester extends Requester {
     const window = this.advance(peer, sample.sent)
     window.pending++
     peer.samples!.push(sample)
-    return (result: unknown[]) => {
+    return (result: unknown[], rejected = false) => {
       const now = Date.now()
+      // A declined attempt did no work. Only search on this rare path.
+      if (rejected) {
+        const index = peer.samples!.indexOf(sample, window.head)
+        if (index < 0) return
+        this.advance(peer, now).pending--
+        window.total -= now - sample.sent
+        peer.samples!.splice(index, 1)
+        return
+      }
       // A late reply may already have left the rolling window.
       const oldest = peer.samples![window.head]
       if (oldest && sample.sent >= oldest.sent) {

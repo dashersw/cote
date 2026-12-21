@@ -48,6 +48,37 @@ determine which services discover one another. Within that group, cote
 filters by the requested subset and handler before balancing. Each request
 type and subset has its own rotation.
 
+## Directed requests with subsets
+
+Suppose both warehouses can quote a price, but an order must ship from
+the west. Keep the same key and namespace. Give each warehouse a `subset`
+when creating it, then choose the target with `__subset` on each call.
+
+```js
+const cote = require('cote')
+const scope = { key: 'shop', namespace: 'orders' }
+const checkout = cote.create({ ...scope, name: 'Checkout', timeout: 3000 })
+
+for (const region of ['east', 'west']) {
+  const warehouse = cote.create({ ...scope, name: region, subset: region })
+  warehouse.on('quote', async ({ sku }) => ({ sku, region }))
+}
+
+async function run() {
+  console.log(await checkout.send('quote', { sku: 'A42', __subset: 'west' }))
+  console.log(await checkout.send('quote', { sku: 'A42', __subset: 'east' }))
+  console.log(await checkout.send('quote', { sku: 'A42' })) // either region
+}
+
+run().catch(console.error).finally(() => cote.drain())
+```
+
+Add more warehouses to `west` and cote balances directed calls among the
+eligible western warehouses. If none are available, the call queues until a
+match appears or the timeout expires. A request without a subset can reach
+any eligible warehouse, so use a separate key or namespace when the two
+groups must never share traffic.
+
 ## Changing handlers while running
 
 Keep the function reference if you plan to remove a handler.
