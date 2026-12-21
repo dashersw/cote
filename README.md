@@ -18,10 +18,34 @@ included.**
 `cote.on()` and call it from another process with `cote.send()`. Cote discovers
 services on your network and sends requests directly over TCP.
 
-## What's new in v2.0.0
+## What's new in v2.1.0
 
-- **Node.js 24 or later is required.** If you're on an older runtime, stay on `cote@1` until you upgrade.
-- **Redis discovery now uses ioredis 6** through `@dashersw/node-discover` 1.1.0. Redis remains optional.
+- **One Actor, four messaging patterns.** Send requests, handle requests, publish events and subscribe to events from the [same Actor](#simple-request-api). You can also use `cote.publish()`, `cote.subscribe()` and `cote.unsubscribe()` directly.
+- **A redesigned [Monitor](#monitoring-tool).** Explore your service topology, inspect live traffic, track latency and throughput, and investigate errors and connection changes.
+- **Distributed tracing.** Follow a request across services and see which subscribers received the events it triggered. Inspect individual spans, execution timelines and message routes.
+- **[TypeScript contracts](#typescript).** Define request and event types once and catch mistakes before running your code.
+- **Better error handling.** Upgraded peers preserve error names, messages, codes and JSON-safe data fields. Stack traces remain opt-in.
+- **Improved reliability.** Cote handles messages that arrive in fragments and verifies compatible peers before sending queued traffic to a reused port.
+- **Improved performance.** Requesters select responders faster, and compatible monitored peers can send bursts of events in fewer frames.
+
+### Try the new Monitor
+
+From the repository root, run the checkout demo with simulated failures and payload previews enabled.
+
+```bash
+node examples/monitor-traffic.js network --chaos --payloads
+```
+
+Open [the Monitor](http://localhost:5596) and follow a checkout through Inventory, Payments and Bank. When a warehouse goes offline, open **Errors** and select a timeout's trace to see whether the retry succeeded. The demo only retries the stock lookup. It never retries a payment.
+
+### Upgrading from v1
+
+**Node.js 24 or later is required.** Stay on `cote@1` until you upgrade Node.js.
+You can keep your existing Requesters, Responders, Publishers and Subscribers
+and adopt Actors one service at a time. Redis discovery remains optional and
+uses ioredis 6 through `@dashersw/node-discover` 1.1.
+
+## Your first request
 
 **Two lines of JavaScript. One complete microservice.**
 
@@ -35,8 +59,6 @@ receives `average` requests. Both still handle `sum`.
 You don't change a single line of client code. Magic ✨
 
 Already using `Requester` and `Responder`? Their default routing stays the same.
-
-## Your first request
 
 Cote 2 requires Node.js 24 or later. Install it with `npm install cote`.
 

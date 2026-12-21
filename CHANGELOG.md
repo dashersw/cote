@@ -1,5 +1,21 @@
 # Changelog
 
+## [v2.1.0](https://github.com/dashersw/cote/tree/v2.1.0) (2026-12-21)
+
+[Full Changelog](https://github.com/dashersw/cote/compare/v2.0.1...v2.1.0)
+
+- Publish and subscribe through Actors or the top-level `cote.publish()`, `cote.subscribe()` and `cote.unsubscribe()` methods. Use `actor.sockend(io)` or `cote.sockend(io)` to connect Socket.IO clients.
+- Follow requests, replies and published events across services in the monitoring dashboard. Inspect individual traces, traffic, latency, errors, service discovery and connected web clients. Payload previews require explicit opt-in on both the service and the monitor.
+- Use TypeScript contracts for requests and events. Existing JavaScript applications can continue using CommonJS and the legacy module paths.
+- Set `COTE_MAX_FRAME_BYTES` to limit encoded request, reply and publication sizes.
+- Preserve error names, messages, codes and JSON-safe data fields between upgraded peers. Remote stacks are omitted by default. Set `COTE_SEND_ERROR_STACK=true` on the responder to include them. Older peers retain their existing error format.
+- Reduce the cost of selecting a responder and account for queued work when balancing by latency. Standalone Requesters retain round-robin routing by default.
+- Handle messages that arrive in fragments and batch bursts of same-topic events between compatible monitored peers.
+- Verify the identity of compatible peers before sending queued traffic when a restarted service reuses a port.
+- Exclude attempts rejected before execution from time-balanced latency and pending calculations.
+- Handle Socket.IO connections that arrive during bridge shutdown and skip reserved Socket.IO event names while preserving backend delivery.
+- Keep the dashboard paused when it reconnects.
+
 ## [v2.0.1](https://github.com/dashersw/cote/tree/v2.0.1) (2026-12-20)
 
 [Full Changelog](https://github.com/dashersw/cote/compare/v2.0.0...v2.0.1)
