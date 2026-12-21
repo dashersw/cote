@@ -18,6 +18,10 @@ included.**
 `cote.on()` and call it from another process with `cote.send()`. Cote discovers
 services on your network and sends requests directly over TCP.
 
+[![Watch Introducing cote 2.1 on YouTube](https://i.ytimg.com/vi/DQDIB0ieCH4/maxresdefault.jpg)](https://www.youtube.com/watch?v=DQDIB0ieCH4)
+
+**[Watch the cote 2.1 launch video on YouTube (3:36)](https://www.youtube.com/watch?v=DQDIB0ieCH4)**
+
 ## What's new in v2.1.0
 
 - **One Actor, four messaging patterns.** Send requests, handle requests, publish events and subscribe to events from the [same Actor](#simple-request-api). You can also use `cote.publish()`, `cote.subscribe()` and `cote.unsubscribe()` directly.
